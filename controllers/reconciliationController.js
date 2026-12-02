@@ -62,6 +62,9 @@ async function uploadStatement(req, res) {
   res.status(201).json({
     ok: true,
     accountName: meta["Account Name"],
+    // Echoed back because the caller no longer supplies it - the statement does -
+    // and it needs to know which account it just filed this under.
+    accountNumber,
     periodFrom: statement.periodFrom,
     periodTo: statement.periodTo,
     transactionCount: transactions.length,
