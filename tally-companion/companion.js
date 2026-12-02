@@ -509,6 +509,64 @@ function json(res, status, body) {
   res.end(text);
 }
 
+// Body handling for the routes Tally calls itself (/upload-statement,
+// /reconcile), brought up to what /enqueue already does for the same reasons:
+//
+// - TallyPrime fires more than one request per HTTP Request action, and some
+//   arrive with an empty body. Parsing that unconditionally threw "Unexpected
+//   end of JSON input", answered 500, and the add-on then showed "could not
+//   reach the companion" when it had reached it fine.
+// - Tally's request bodies have to be taken as found, not as documented, so a
+//   body that does not parse is dumped byte for byte rather than lost.
+//
+// Returns the parsed body, or null once it has already answered.
+async function readTallyBody(req, res, label, limitBytes = 10_000) {
+  const rawText = await readBody(req, limitBytes);
+  if (!rawText.trim()) {
+    log("INFO", `${label}: ignoring an empty request from Tally`);
+    json(res, 204, { ok: true, ignored: "empty body" });
+    return null;
+  }
+  // The first 300 bytes, always: what Tally actually rendered into the body is
+  // the one thing that has been wrong every time so far, and a body that parses
+  // but is missing a field is otherwise indistinguishable from a good one.
+  // A statement uploaded from the browser page is a few hundred KB of base64 -
+  // the length is the useful part there, not a screenful of it in the log.
+  log("INFO", `${label}: received ${Buffer.byteLength(rawText)} bytes` +
+    (rawText.length < 1000 ? `: ${rawText}` : ""));
+  try {
+    const parsed = JSON.parse(rawText);
+
+    // TallyPrime fires the same payload twice (payload / empty / payload). No
+    // duplicate guard here, unlike /enqueue, and deliberately: /enqueue can
+    // answer a repeat with success because accepting the job IS the work. These
+    // routes do work that can fail, so a blanket "already done" reply to the
+    // repeat would have the add-on report success for an upload that failed.
+    // Both are safe to run twice - an upsert, and a read-only match.
+
+    // The fields arrive nested - {"ENVELOPE":{"statement":{"path":...}}} -
+    // wherever the TDL report happens to put them. Read at the top level, the
+    // path was never found, the call answered 400 without a word, and the
+    // add-on reported that as "could not reach the companion". flatten() finds
+    // them at any depth and lowercases the keys, as /enqueue already relies on.
+    return Object.fromEntries(flatten(parsed));
+  } catch (parseError) {
+    const dump = path.join(__dirname, "last-bad-body.txt");
+    try {
+      fs.writeFileSync(
+        dump,
+        `${new Date().toISOString()}\n${label}\nparse error: ${parseError.message}\n` +
+          `byte length: ${Buffer.byteLength(rawText)}\n--- raw body follows ---\n${rawText}`
+      );
+    } catch {
+      /* ignore */
+    }
+    log("WARN", `${label}: body is not JSON (${Buffer.byteLength(rawText)} bytes): ${parseError.message} - written to ${dump}`);
+    json(res, 400, { ok: false, message: "Body must be JSON" });
+    return null;
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const { pathname, searchParams } = new URL(req.url, "http://companion");
 
@@ -619,6 +677,19 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // The reconciliation page, opened from the Tally menu. Loopback-only (not in
+  // SLIP_PATHS), like the routes it calls: it can upload a statement and read
+  // the books, which nobody on the shop wifi should be able to do.
+  if (req.method === "GET" && pathname === "/recon") {
+    try {
+      const html = await fsp.readFile(path.join(__dirname, "recon-page.html"));
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Length": html.length });
+      return res.end(html);
+    } catch {
+      return json(res, 500, { ok: false, message: "recon-page.html is missing" });
+    }
+  }
+
   // --- bank reconciliation ---------------------------------------------------
   //
   // Deliberately loopback-only (not in SLIP_PATHS): /upload-statement lets the
@@ -628,16 +699,30 @@ const server = http.createServer(async (req, res) => {
   // cannot show anyway.
   if (req.method === "POST" && pathname === "/upload-statement") {
     try {
-      const body = JSON.parse(await readBody(req, 10_000));
-      const filePath = String(body.path || "").trim();
-      if (!filePath) return json(res, 400, { ok: false, message: "No file path given." });
-
+      const body = await readTallyBody(req, res, "upload-statement", 6_000_000);
+      if (!body) return;
+      // Two ways in. The browser page sends the file itself, picked with a real
+      // file chooser; the first Tally add-on sent a path for this to read from
+      // disk. TDL cannot read a response back or show a file dialog, which is
+      // why the page exists at all.
       let fileBytes;
-      try {
-        fileBytes = await fsp.readFile(filePath);
-      } catch (error) {
-        log("WARN", `Statement upload: could not read ${filePath}: ${error.message}`);
-        return json(res, 400, { ok: false, message: `Could not open that file: ${error.message}` });
+      let source;
+      if (body.base64) {
+        fileBytes = Buffer.from(String(body.base64), "base64");
+        source = String(body.filename || "the uploaded file");
+      } else {
+        const filePath = String(body.path || "").trim();
+        if (!filePath) {
+          log("WARN", "upload-statement: neither a file nor a path in the request");
+          return json(res, 400, { ok: false, message: "No file given." });
+        }
+        try {
+          fileBytes = await fsp.readFile(filePath);
+          source = filePath;
+        } catch (error) {
+          log("WARN", `Statement upload: could not read ${filePath}: ${error.message}`);
+          return json(res, 400, { ok: false, message: `Could not open that file: ${error.message}` });
+        }
       }
 
       const response = await fetch(`${config.apiBaseUrl}/api/reconciliation/statements/from-till`, {
@@ -657,7 +742,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, response.status, result);
       }
 
-      log("INFO", `Statement uploaded from ${filePath}: ${result.transactionCount} transactions, ${result.periodFrom} to ${result.periodTo}`);
+      log("INFO", `Statement uploaded from ${source}: ${result.transactionCount} transactions, ${result.periodFrom} to ${result.periodTo}`);
       return json(res, 200, result);
     } catch (error) {
       log("WARN", `Statement upload failed: ${error.message}`);
@@ -671,10 +756,12 @@ const server = http.createServer(async (req, res) => {
   // "create the missing voucher" button, a deliberately separate, later step.
   if (req.method === "POST" && pathname === "/reconcile") {
     try {
-      const body = JSON.parse(await readBody(req, 10_000));
-      const fromDate = String(body.fromDate || "").trim(); // YYYYMMDD
-      const toDate = String(body.toDate || "").trim();
+      const body = await readTallyBody(req, res, "reconcile");
+      if (!body) return;
+      const fromDate = String(body.fromdate || "").trim(); // YYYYMMDD
+      const toDate = String(body.todate || "").trim();
       if (!/^\d{8}$/.test(fromDate) || !/^\d{8}$/.test(toDate)) {
+        log("WARN", `reconcile: bad dates from=${fromDate} to=${toDate}`);
         return json(res, 400, { ok: false, message: "Need fromDate and toDate as YYYYMMDD." });
       }
 

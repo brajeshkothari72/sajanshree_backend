@@ -1,0 +1,48 @@
+;; ===========================================================================
+;; Sajan Shree Garments — bank reconciliation add-on for TallyPrime
+;;
+;; Target: TallyPrime Release 7.1, Silver edition, company "Sajan Shree Garments"
+;; Loaded via a TDL= line in tally.ini, alongside SajanShreeWhatsApp.txt.
+;;
+;; WHAT IT DOES
+;;   Adds one entry to the Gateway of Tally: "Bank Reconciliation". It opens a
+;;   page served by the local companion, where the operator picks the bank
+;;   statement file with an ordinary file chooser, uploads it, picks the
+;;   dates, and sees what matched and what did not.
+;;
+;; WHY THIS IS A PAGE AND NOT A TALLY SCREEN
+;;   The first version of this file was two menu items that asked for a file
+;;   path and a date range, posted them to the companion, and reported the
+;;   outcome. It worked - the statement really did upload, and the reconcile
+;;   really did match - but it could never say so:
+;;
+;;   - TDL cannot show a file dialog, so the operator had to type a path.
+;;   - Nothing in this project has ever got an HTTP response back INTO a TDL
+;;     screen. $$LastResult, which that version used to choose between "sent"
+;;     and "failed", did not reflect the HTTP outcome at all: it showed "could
+;;     not reach the companion" on a call that had just uploaded 42
+;;     transactions, and on one that had failed, alike.
+;;   - Two Tally quirks cost most of a night: a request report with no XML
+;;     Tag on its Part sends a completely EMPTY body, and a body that does
+;;     arrive is nested ({"ENVELOPE":{"statement":{...}}}) wherever the report
+;;     happens to put it.
+;;
+;;   A message box that is wrong is worse than none. A browser page has none
+;;   of these limits: a real file chooser, and the real result on screen - the
+;;   full matched / bank-only / books-only lists, which a message box could
+;;   never have shown anyway.
+;;
+;; THE ACTION IS UNPROVEN
+;;   "Browse URL" has not been run in this project before. If Tally reports an
+;;   error for this file, F1:Help > TDL & Add-On shows exactly which line - the
+;;   way the earlier "Form: Gateway of Tally" mistake (T0008) was found. The
+;;   page is also reachable by typing its address into a browser:
+;;   http://127.0.0.1:5111/recon
+;;
+;; THE PAGE IS LOOPBACK-ONLY
+;;   The companion refuses it from anywhere but this machine. It can upload a
+;;   statement and read the books; nobody on the shop wifi should reach that.
+;; ===========================================================================
+
+[#Menu: Gateway of Tally]
+    Add : Item : "Bank Reconciliation" : Browse URL : "http://127.0.0.1:5111/recon"

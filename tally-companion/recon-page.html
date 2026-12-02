@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bank Reconciliation — Sajan Shree Garments</title>
+<style>
+  :root { --navy:#1B2F5E; --red:#A81E24; --green:#13693A; --amber:#8A5A00; --ink:#1F2937; --muted:#6B7280; --rule:#D9DEE7; --band:#F1F5F9; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 "Segoe UI",system-ui,sans-serif; color:var(--ink); background:#fff; }
+  header { background:var(--navy); color:#fff; padding:14px 24px; }
+  header h1 { margin:0; font-size:19px; font-weight:600; }
+  header p { margin:2px 0 0; font-size:13px; opacity:.8; }
+  main { max-width:1000px; margin:0 auto; padding:20px 24px 60px; }
+  .card { border:1px solid var(--rule); border-radius:10px; padding:18px 20px; margin-bottom:18px; }
+  .card h2 { margin:0 0 4px; font-size:16px; color:var(--navy); }
+  .card .hint { margin:0 0 14px; font-size:14px; color:var(--muted); }
+  .row { display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap; }
+  label { display:block; font-size:13px; font-weight:600; color:var(--muted); margin-bottom:4px; }
+  input[type=date], input[type=file] { padding:9px 10px; font-size:15px; border:1px solid var(--rule); border-radius:6px; background:#fff; }
+  button { padding:10px 20px; font-size:15px; font-weight:600; color:#fff; background:var(--navy); border:0; border-radius:6px; cursor:pointer; }
+  button:disabled { background:#9AA6BC; cursor:not-allowed; }
+  .status { margin-top:12px; padding:10px 14px; border-radius:6px; font-size:15px; display:none; }
+  .status.ok { background:#E7F6EC; color:var(--green); display:block; }
+  .status.err { background:#FDECEC; color:var(--red); display:block; }
+  .status.wait { background:var(--band); color:var(--muted); display:block; }
+  .tiles { display:flex; gap:14px; flex-wrap:wrap; margin:6px 0 20px; }
+  .tile { flex:1; min-width:200px; border:1px solid var(--rule); border-radius:10px; padding:14px 18px; }
+  .tile b { display:block; font-size:30px; color:var(--navy); line-height:1.1; }
+  .tile span { font-size:14px; color:var(--muted); }
+  .tile.good b { color:var(--green); }
+  .tile.warn b { color:var(--amber); }
+  h3 { margin:22px 0 4px; font-size:16px; color:var(--navy); }
+  .sub { margin:0 0 8px; font-size:14px; color:var(--muted); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--rule); }
+  th { font-size:12px; text-transform:uppercase; color:var(--muted); background:var(--band); }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .in { color:var(--green); font-weight:600; }
+  .out { color:var(--red); font-weight:600; }
+  .tag { display:inline-block; font-size:12px; font-weight:600; padding:2px 8px; border-radius:10px; background:#FFF1B8; color:var(--amber); }
+  .none { color:var(--muted); font-size:14px; padding:6px 0; }
+  #result { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Bank Reconciliation</h1>
+  <p>Sajan Shree Garments · State Bank of India</p>
+</header>
+
+<main>
+  <div class="card">
+    <h2>1. Upload the bank statement</h2>
+    <p class="hint">The statement downloaded from SBI net banking (the .xls file). Uploading the same period again replaces the earlier copy.</p>
+    <div class="row">
+      <div><label for="file">Statement file</label><input type="file" id="file"></div>
+      <button id="upload" disabled>Upload</button>
+    </div>
+    <div class="status" id="uploadStatus"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. Reconcile against Tally</h2>
+    <p class="hint">Reads this company's Receipt, Payment and Contra vouchers on the bank ledger for the dates below, and matches them to the uploaded statement.</p>
+    <div class="row">
+      <div><label for="from">From</label><input type="date" id="from"></div>
+      <div><label for="to">To</label><input type="date" id="to"></div>
+      <button id="go">Reconcile</button>
+    </div>
+    <div class="status" id="reconStatus"></div>
+  </div>
+
+  <div id="result">
+    <div class="tiles">
+      <div class="tile good"><b id="nMatched">0</b><span>matched — in both</span></div>
+      <div class="tile warn"><b id="nBank">0</b><span>in the bank statement, not found in Tally</span></div>
+      <div class="tile warn"><b id="nBooks">0</b><span>in Tally, not found in the bank statement</span></div>
+    </div>
+
+    <h3>In the bank statement, not found in Tally</h3>
+    <p class="sub">Money that moved but has no voucher. These need a voucher entered — unless marked, which means several Tally entries look equally likely and a person has to pick.</p>
+    <div id="bankOnly"></div>
+
+    <h3>In Tally, not found in the bank statement</h3>
+    <p class="sub">Vouchers with no matching bank movement in the period — not yet cleared, entered against the wrong date, or paid from another account.</p>
+    <div id="booksOnly"></div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const rupees = (n) => Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function status(el, kind, text) {
+  el.className = "status " + kind;
+  el.textContent = text;
+}
+
+// --- 1. upload ----------------------------------------------------------------
+$("file").onchange = () => { $("upload").disabled = !$("file").files[0]; };
+
+$("upload").onclick = async () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  $("upload").disabled = true;
+  status($("uploadStatus"), "wait", "Uploading " + file.name + " …");
+  try {
+    // The file goes up as base64, the same way the dispatch-slip photos do.
+    const base64 = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result).split(",")[1]);
+      r.onerror = reject;
+      r.readAsDataURL(file);
+    });
+    const resp = await fetch("/upload-statement", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: file.name, base64 }),
+    });
+    const body = await resp.json();
+    if (!resp.ok) throw new Error(body.message || "Upload failed.");
+
+    const from = String(body.periodFrom).slice(0, 10);
+    const to = String(body.periodTo).slice(0, 10);
+    status($("uploadStatus"), "ok", `Uploaded: ${body.transactionCount} transactions, ${from} to ${to}.`);
+    // The dates to reconcile are, almost always, the ones just uploaded.
+    $("from").value = from;
+    $("to").value = to;
+  } catch (e) {
+    status($("uploadStatus"), "err", "Could not upload: " + e.message);
+  }
+  $("upload").disabled = false;
+};
+
+// --- 2. reconcile -------------------------------------------------------------
+function table(rows, columns, empty) {
+  if (!rows.length) return '<div class="none">' + empty + "</div>";
+  return "<table><tr>" + columns.map((c) => `<th class="${c.num ? "num" : ""}">${c.head}</th>`).join("") + "</tr>" +
+    rows.map((r) => "<tr>" + columns.map((c) => `<td class="${c.num ? "num" : ""}">${c.cell(r)}</td>`).join("") + "</tr>").join("") +
+    "</table>";
+}
+
+const direction = (r) => r.direction === "in"
+  ? '<span class="in">Received</span>' : '<span class="out">Paid</span>';
+
+$("go").onclick = async () => {
+  const from = $("from").value.replace(/-/g, "");
+  const to = $("to").value.replace(/-/g, "");
+  if (!from || !to) return status($("reconStatus"), "err", "Choose both dates first.");
+
+  $("go").disabled = true;
+  $("result").style.display = "none";
+  status($("reconStatus"), "wait", "Reading Tally and matching… this can take about ten seconds.");
+  try {
+    const resp = await fetch("/reconcile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fromDate: from, toDate: to }),
+    });
+    const body = await resp.json();
+    if (!resp.ok) throw new Error(body.message || "Reconciliation failed.");
+
+    $("nMatched").textContent = body.matched;
+    $("nBank").textContent = body.bankOnly.length;
+    $("nBooks").textContent = body.booksOnly.length;
+
+    $("bankOnly").innerHTML = table(body.bankOnly, [
+      { head: "Date", cell: (r) => esc(r.date) },
+      { head: "", cell: direction },
+      { head: "Amount (₹)", num: true, cell: (r) => rupees(r.amount) },
+      { head: "Party in the bank statement", cell: (r) => esc(r.party) },
+      { head: "", cell: (r) => r.ambiguous ? '<span class="tag">several equally likely — pick by hand</span>' : "" },
+    ], "Nothing — every bank movement has a voucher in Tally.");
+
+    $("booksOnly").innerHTML = table(body.booksOnly, [
+      { head: "Date", cell: (r) => esc(r.date) },
+      { head: "", cell: direction },
+      { head: "Amount (₹)", num: true, cell: (r) => rupees(r.amount) },
+      { head: "Party in Tally", cell: (r) => esc(r.party) },
+      { head: "Voucher", cell: (r) => esc(r.voucher) },
+    ], "Nothing — every Tally voucher appears in the bank statement.");
+
+    $("result").style.display = "block";
+    status($("reconStatus"), "ok", "Done.");
+  } catch (e) {
+    status($("reconStatus"), "err", e.message);
+  }
+  $("go").disabled = false;
+};
+</script>
+</body>
+</html>

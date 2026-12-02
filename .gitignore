@@ -17,3 +17,6 @@ tally-companion/slip-token.txt
 
 # Dispatch slip photos are real customer paperwork. Never commit them.
 tally-companion/dispatch-slips/
+
+# Raw bodies the companion could not parse - a debugging dump, regenerated on demand.
+tally-companion/last-bad-body.txt
