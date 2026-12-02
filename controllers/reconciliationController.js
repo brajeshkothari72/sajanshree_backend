@@ -10,6 +10,8 @@ const sbi = require("../utils/reconciliation/bankProfiles/sbi");
 const { parseBankStatement } = require("../utils/reconciliation/parseBankStatement");
 const { matchTransactions } = require("../utils/reconciliation/matchTransactions");
 const ManualMatch = require("../models/manualMatchModel");
+const PartyAlias = require("../models/partyAliasModel");
+const { pairsFromParties, buildAliasMaps, suggestMatches, splitByPeriod } = require("../utils/reconciliation/learning");
 const BooksSnapshot = require("../models/booksSnapshotModel");
 const { TillCommand } = require("../models/counterModels");
 const { keyBankTransactions, statementDateToIso, applyManualMatches } = require("../utils/reconciliation/manualMatches");
@@ -99,6 +101,40 @@ async function listStatements(req, res) {
 // which hands it the last snapshot the till uploaded. Same rules either way -
 // two copies would drift, and "it matched on the till but not in the panel"
 // is not a bug anyone should have to chase.
+// --- what the matcher learns from a person ----------------------------------
+async function learn(accountNumber, pairs) {
+  for (const p of pairs) {
+    await PartyAlias.updateOne(
+      { accountNumber, bankParty: p.bankParty, booksParty: p.booksParty },
+      { $inc: { confirmed: 1 }, $set: { bankLabel: p.bankLabel } },
+      { upsert: true }
+    );
+  }
+}
+
+// Takes back exactly what one match taught, and drops anything left with no
+// match standing behind it.
+async function unlearn(accountNumber, pairs) {
+  for (const p of pairs) {
+    await PartyAlias.updateOne({ accountNumber, bankParty: p.bankParty, booksParty: p.booksParty }, { $inc: { confirmed: -1 } });
+  }
+  await PartyAlias.deleteMany({ accountNumber, confirmed: { $lte: 0 } });
+}
+
+// Matches made before the matcher learned anything - or from a page that did
+// not say who was who - teach it now, once, from the rows in front of us. Only
+// when BOTH sides are in view: a match whose Tally side falls outside this
+// period has nothing to learn from yet, and is left for a period that shows it.
+async function learnFromEarlierMatches(accountNumber, manual, applied) {
+  for (const g of applied) {
+    const doc = manual.find((m) => String(m._id) === String(g.id));
+    if (!doc || doc.learnedAt || !g.bank.length || !g.books.length) continue;
+    const pairs = pairsFromParties(g.bank.map((t) => t.partyKey), g.books.map((t) => t.partyKey));
+    await learn(accountNumber, pairs);
+    await ManualMatch.updateOne({ _id: doc._id }, { $set: { learned: pairs, learnedAt: new Date() } });
+  }
+}
+
 async function computeResult(accountNumber, periodFrom, periodTo, booksTransactions) {
   const statement = await BankStatement.findOne({
     accountNumber,
@@ -124,13 +160,22 @@ async function computeResult(accountNumber, periodFrom, periodTo, booksTransacti
   const bankTxns = keyBankTransactions(statement.transactions.map((t) => t.toObject()))
     .map((t) => ({ ...t, date: new Date(t.date) }))
     .filter((t) => t.date >= new Date(periodFrom) && t.date <= new Date(periodTo));
-  const booksTxns = booksTransactions.map((t) => ({ ...t, date: t.date ? new Date(t.date) : null }));
+  const booksAll = booksTransactions.map((t) => ({ ...t, date: t.date ? new Date(t.date) : null }));
+
+  // A statement stops on its last transaction, and Tally vouchers dated after it
+  // cannot be compared with anything. Left in, every one of them is listed as
+  // "not found in the bank" - a claim about the voucher that is simply untrue,
+  // and thirty of them bury the three that are real.
+  const { inside: booksTxns, outside: booksOutside } = splitByPeriod(booksAll, statement.periodFrom, statement.periodTo);
 
   // What a person already matched by hand comes out first, so the automatic
   // matcher only sees what is genuinely left.
   const manual = await ManualMatch.find({ accountNumber }).sort({ createdAt: 1 });
   const remaining = applyManualMatches(bankTxns, booksTxns, manual);
-  const result = matchTransactions(remaining.bank, remaining.books);
+
+  await learnFromEarlierMatches(accountNumber, manual, remaining.applied);
+  const maps = buildAliasMaps(await PartyAlias.find({ accountNumber }).lean());
+  const result = matchTransactions(remaining.bank, remaining.books, { aliases: maps.forward });
 
   // One shape for both sides' dates (YYYY-MM-DD), because a person is reading
   // them side by side - the statement prints "02-Apr-26", Tally says 20260402.
@@ -152,10 +197,16 @@ async function computeResult(accountNumber, periodFrom, periodTo, booksTransacti
     voucher: `${t.voucherType} ${t.voucherNumber}`,
   });
 
+  const bankLeft = result.bankOnly.map(bankRow);
+  const booksLeft = result.booksOnly.map(booksRow);
+  const dayIso = (d) => new Date(d).toISOString().slice(0, 10);
+
   return {
     status: 200,
     body: {
       statementPeriod: { from: statement.periodFrom, to: statement.periodTo },
+      // Said, not silently dropped: nothing should vanish from the page.
+      outsideStatement: { count: booksOutside, from: dayIso(statement.periodFrom), to: dayIso(statement.periodTo) },
       matched: result.matched.length,
       manualMatched: remaining.applied.map((g) => ({
         id: g.id,
@@ -164,8 +215,10 @@ async function computeResult(accountNumber, periodFrom, periodTo, booksTransacti
         bank: g.bank.map(bankRow),
         books: g.books.map(booksRow),
       })),
-      bankOnly: result.bankOnly.map(bankRow),
-      booksOnly: result.booksOnly.map(booksRow),
+      bankOnly: bankLeft,
+      booksOnly: booksLeft,
+      // Proposed, never applied: a person presses Accept.
+      suggestions: suggestMatches(bankLeft, booksLeft, maps),
     },
   };
 }
@@ -284,6 +337,9 @@ async function createManualMatch(req, res) {
   const { accountNumber, note, bankTotal, booksTotal } = req.body || {};
   const bankKeys = cleanList(req.body?.bankKeys);
   const bookGuids = cleanList(req.body?.bookGuids);
+  // Who is who, as the person saw it on screen. Descriptive labels only - the
+  // worst a wrong one can do is a suggestion that gets dismissed.
+  const pairs = pairsFromParties(cleanList(req.body?.bankParties), cleanList(req.body?.booksParties));
 
   // Both sides, always. A match is a statement that these belong together; a
   // bank row with nothing on the other end is "needs a voucher", not a match.
@@ -309,14 +365,33 @@ async function createManualMatch(req, res) {
     bankTotal: Number(bankTotal) || 0,
     booksTotal: Number(booksTotal) || 0,
     note: String(note || "").slice(0, 300),
+    learned: pairs,
+    learnedAt: new Date(),
   });
-  res.status(201).json({ ok: true, id: match._id });
+  await learn(accountNumber, pairs);
+  res.status(201).json({ ok: true, id: match._id, learned: pairs.length });
 }
 
 // Undoing deletes the match; both sides simply reappear on the next reconcile.
 async function deleteManualMatch(req, res) {
   const deleted = await ManualMatch.findByIdAndDelete(req.params.id);
   if (!deleted) return res.status(404).json({ message: "No such match." });
+  // A match that is undone is a lesson withdrawn.
+  if (deleted.learnedAt && deleted.learned?.length) await unlearn(deleted.accountNumber, deleted.learned);
+  res.json({ ok: true });
+}
+
+// What the matcher has learned, shown plainly, with a way to take any of it
+// back. A wrong lesson has to be one click to remove, or nobody will trust it.
+async function listAliases(req, res) {
+  const accountNumber = String(req.query.accountNumber || "");
+  const rows = await PartyAlias.find({ accountNumber, confirmed: { $gte: 1 } }).sort({ confirmed: -1, bankLabel: 1 });
+  res.json(rows.map((a) => ({ id: a._id, bankParty: a.bankLabel || a.bankParty, booksParty: a.booksParty, confirmed: a.confirmed })));
+}
+
+async function deleteAlias(req, res) {
+  const deleted = await PartyAlias.findByIdAndDelete(req.params.id);
+  if (!deleted) return res.status(404).json({ message: "No such lesson." });
   res.json({ ok: true });
 }
 
@@ -330,4 +405,6 @@ module.exports = {
   requestBooksSync,
   booksStatus,
   putBooksSnapshot,
+  listAliases,
+  deleteAlias,
 };

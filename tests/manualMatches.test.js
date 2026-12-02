@@ -64,17 +64,19 @@ test('a match for a different period is neither applied nor shown', () => {
 });
 
 test('resolving one of two same-amount rows lets the automatic matcher finish the other', () => {
-  // The case the matcher refuses on its own: two receipts of the same amount,
-  // two vouchers of the same amount. Once a person pairs one of them, the
-  // remainder is no longer a tie.
+  // A tie the matcher still refuses on its own: two receipts of the same
+  // amount, and two vouchers of the same amount from DIFFERENT parties, so
+  // which goes with which is a real question. (Two vouchers from the SAME party
+  // are interchangeable, and are paired without asking - see learning.test.js.)
+  // Once a person pairs one of them, the remainder is no longer a tie.
   const day = new Date(Date.UTC(2026, 3, 10));
   const bank = keyBankTransactions([
     bankRow('10-Apr-26', 'in', 15000, 'R1', day),
     bankRow('10-Apr-26', 'in', 15000, 'R2', day),
   ]);
   const books = [
-    { guid: 'g1', direction: 'in', amount: 15000, date: day, partyKey: 'P' },
-    { guid: 'g2', direction: 'in', amount: 15000, date: day, partyKey: 'P' },
+    { guid: 'g1', direction: 'in', amount: 15000, date: day, partyKey: 'Party One' },
+    { guid: 'g2', direction: 'in', amount: 15000, date: day, partyKey: 'Party Two' },
   ];
 
   const alone = matchTransactions(bank, books);

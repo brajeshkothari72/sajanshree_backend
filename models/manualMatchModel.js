@@ -17,6 +17,14 @@ const manualMatchSchema = new mongoose.Schema(
     bankTotal: Number,
     booksTotal: Number,
     note: { type: String, default: "" },
+    // What this match taught the matcher, kept so that undoing it can take back
+    // exactly that and nothing else. learnedAt is what tells a match that has
+    // been learned from apart from one made before learning existed.
+    learned: {
+      type: [{ _id: false, bankParty: String, bankLabel: String, booksParty: String }],
+      default: undefined,
+    },
+    learnedAt: Date,
   },
   { timestamps: true }
 );

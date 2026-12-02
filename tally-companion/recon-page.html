@@ -351,7 +351,11 @@ async function doMatch(bankKeys, bookGuids, note) {
     const resp = await fetch("/manual-match", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ bankKeys, bookGuids, bankTotal: bt, booksTotal: kt, note }),
+      // Who is who as shown on screen, so the match also teaches the matcher.
+      body: JSON.stringify({
+        bankKeys, bookGuids, bankTotal: bt, booksTotal: kt, note,
+        bankParties: bank.map((r) => r.party), booksParties: books.map((r) => r.party),
+      }),
     });
     const body = await resp.json();
     if (!resp.ok) throw new Error(body.message || "Could not save the match.");

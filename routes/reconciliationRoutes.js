@@ -14,6 +14,9 @@ router.get("/statements", protect, reconciliation.listStatements);
 router.post("/books-sync", protect, reconciliation.requestBooksSync);
 router.get("/books-status", protect, reconciliation.booksStatus);
 router.get("/result", protect, reconciliation.reconcileFromSnapshot);
+// What the matcher has learned from approved matches, and a way to take any of it back.
+router.get("/aliases", protect, reconciliation.listAliases);
+router.delete("/aliases/:id", protect, reconciliation.deleteAlias);
 
 // --- either: the panel, or the till's own page through the companion ----------
 router.post("/manual-matches", ownerOrTill, reconciliation.createManualMatch);
