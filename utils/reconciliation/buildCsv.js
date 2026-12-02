@@ -78,4 +78,54 @@ function buildBankCsv(parsed, validation) {
   return out;
 }
 
-module.exports = { buildBankCsv, csvCell, csvRow };
+/**
+ * The actual deliverable: bank vs books, matched / bank-only / books-only,
+ * with counts up front since that is the first thing anyone opening this
+ * will want to know.
+ */
+function buildReconciliationCsv({ matched, bankOnly, booksOnly }) {
+  let out = "";
+  out += csvRow(["Bank reconciliation"]);
+  out += csvRow(["Matched", matched.length]);
+  out += csvRow(["In the bank statement but not found in Tally", bankOnly.length]);
+  out += csvRow(["In Tally but not found in the bank statement", booksOnly.length]);
+  out += csvRow([]);
+
+  out += csvRow(["MATCHED"]);
+  out += csvRow(["Date", "Direction", "Amount", "Bank party", "Tally party", "Confidence", "Tally voucher"]);
+  for (const m of matched) {
+    out += csvRow([
+      m.bank.dateRaw,
+      m.bank.direction === "in" ? "Received" : "Paid",
+      m.bank.amount,
+      m.bank.partyKey || "",
+      m.books.partyKey || "",
+      m.confidence,
+      `${m.books.voucherType} ${m.books.voucherNumber}`,
+    ]);
+  }
+
+  out += csvRow([]);
+  out += csvRow(["IN THE BANK STATEMENT, NOT FOUND IN TALLY"]);
+  out += csvRow(["Date", "Direction", "Amount", "Party", "Note"]);
+  for (const b of bankOnly) {
+    out += csvRow([
+      b.dateRaw,
+      b.direction === "in" ? "Received" : "Paid",
+      b.amount,
+      b.partyKey || "(no name extracted)",
+      b.ambiguousWith ? `${b.ambiguousWith} equally-likely vouchers in Tally - needs a human to pick` : "",
+    ]);
+  }
+
+  out += csvRow([]);
+  out += csvRow(["IN TALLY, NOT FOUND IN THE BANK STATEMENT"]);
+  out += csvRow(["Date", "Direction", "Amount", "Party", "Voucher"]);
+  for (const b of booksOnly) {
+    out += csvRow([b.dateRaw, b.direction === "in" ? "Received" : "Paid", b.amount, b.partyKey || "", `${b.voucherType} ${b.voucherNumber}`]);
+  }
+
+  return out;
+}
+
+module.exports = { buildBankCsv, buildReconciliationCsv, csvCell, csvRow };
