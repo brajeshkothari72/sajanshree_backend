@@ -86,6 +86,7 @@ const customerRoutes = require("./routes/customerRoutes");
 const tallyRoutes = require("./routes/tallyRoutes");
 const counterRoutes = require("./routes/counterRoutes");
 const { showClaimPage, confirmClaim } = require("./controllers/counterController");
+const reconciliationRoutes = require("./routes/reconciliationRoutes");
 
 // Use Routes
 app.use("/api/orders", orderRoutes);
@@ -99,6 +100,7 @@ app.use("/api/tally", tallyRoutes);
 // The dispatch-slip counter. Three audiences behind one prefix, each with its
 // own auth: the owner's JWT, a registered phone's cookie, the till's shared key.
 app.use("/api/counter", counterRoutes);
+app.use("/api/reconciliation", reconciliationRoutes);
 
 // The page itself is served from here rather than the dashboard, so it is the
 // same origin as the API it calls. That is what lets the device cookie work at

@@ -82,6 +82,85 @@ function loadConfig() {
 
 const config = loadConfig();
 
+// ----------------------------------------------------- bank reconciliation
+//
+// This company's operating bank ledger, found empirically against real
+// vouchers - not guessed from its name. Several similarly-named SBI ledgers
+// exist in these books (a loan, a second current account); this one was
+// confirmed by matching real voucher activity against party names already
+// known from a real statement, which is the only thing that actually proved
+// it out of the candidates.
+const BANK_LEDGER_NAME = config.bankLedgerName || "State Bank of India";
+const BANK_ACCOUNT_NUMBER = config.bankAccountNumber || "41662720974";
+
+// Duplicated from utils/reconciliation/parseTallyLedger.js rather than
+// required from it. The companion's README is explicit that it deploys by
+// copying this one folder onto the till, with nothing outside it needed -
+// reaching across to utils/ would work on this development machine, where
+// the whole repo happens to be checked out, and silently fail on a real
+// till that only ever received this folder.
+//
+// Two things found by reading a real company's real vouchers, not assumed
+// from Tally's documentation:
+//
+// 1. Receipt, Payment and Contra vouchers carry their lines under
+//    ALLLEDGERENTRIES.LIST, not LEDGERENTRIES.LIST - the tag every Sales
+//    voucher query in this file already uses successfully. Asking for the
+//    wrong one does not error, it returns zero entries, which looks exactly
+//    like "no bank activity that month" rather than the parsing gap it is.
+//
+// 2. The sign on the bank ledger's own line is the OPPOSITE of the bank
+//    statement's own wording for the identical movement: a Receipt (money
+//    arriving) posts NEGATIVE here, because the bank is an asset in the
+//    books and a receipt is a debit to it. Confirmed against a real Receipt
+//    and a real Payment voucher before trusting it.
+function parseTallyLedgerEntries(rawXml, bankLedgerName) {
+  const transactions = [];
+  const multiParty = [];
+
+  for (const block of rawXml.split("<VOUCHER ").slice(1)) {
+    const voucherType = (/<VOUCHERTYPENAME>([^<]*)/.exec(block) || [, ""])[1];
+    if (!["Receipt", "Payment", "Contra"].includes(voucherType)) continue;
+
+    const voucherNumber = (/<VOUCHERNUMBER>([^<]*)/.exec(block) || [, ""])[1].trim();
+    const dateMatch = /<DATE[^>]*>(\d{8})/.exec(block);
+    const dateRaw = dateMatch ? dateMatch[1] : "";
+    const date = dateRaw
+      ? new Date(Number(dateRaw.slice(0, 4)), Number(dateRaw.slice(4, 6)) - 1, Number(dateRaw.slice(6, 8)))
+      : null;
+
+    const entries = block.split("<ALLLEDGERENTRIES.LIST>").slice(1).map((entry) => {
+      const name = String((/<LEDGERNAME>([^<]*)/.exec(entry) || [, ""])[1])
+        .replace(/&#13;|&#10;/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&apos;/g, "'")
+        .trim();
+      const amount = Number((/<AMOUNT>([^<]*)/.exec(entry) || [, "0"])[1]);
+      return { name, amount };
+    });
+
+    const bankLine = entries.find((e) => e.name === bankLedgerName);
+    if (!bankLine || !bankLine.amount) continue;
+
+    const direction = bankLine.amount < 0 ? "in" : "out";
+    const amount = Math.abs(bankLine.amount);
+    const otherLines = entries.filter((e) => e.name !== bankLedgerName && e.name);
+    if (otherLines.length > 1) multiParty.push({ voucherNumber, names: otherLines.map((e) => e.name) });
+
+    transactions.push({
+      date,
+      dateRaw: date ? date.toISOString().slice(0, 10) : "",
+      direction,
+      amount,
+      partyKey: otherLines[0]?.name || null,
+      voucherType,
+      voucherNumber,
+    });
+  }
+
+  return { transactions, multiParty };
+}
+
 // ------------------------------------------------------------------------ logs
 
 function log(level, message) {
@@ -536,6 +615,117 @@ const server = http.createServer(async (req, res) => {
       return json(res, 202, { ok: true, queued: name, slip: slip ? slip.name : null });
     } catch (error) {
       log("WARN", `Send request failed: ${error.message}`);
+      return json(res, 500, { ok: false, message: error.message });
+    }
+  }
+
+  // --- bank reconciliation ---------------------------------------------------
+  //
+  // Deliberately loopback-only (not in SLIP_PATHS): /upload-statement lets the
+  // caller name any file on this disk for the companion to read. Tally itself
+  // is the only caller - same machine, same trust boundary as /enqueue - and
+  // that is what makes this safe without needing a file-picker dialog TDL
+  // cannot show anyway.
+  if (req.method === "POST" && pathname === "/upload-statement") {
+    try {
+      const body = JSON.parse(await readBody(req, 10_000));
+      const filePath = String(body.path || "").trim();
+      if (!filePath) return json(res, 400, { ok: false, message: "No file path given." });
+
+      let fileBytes;
+      try {
+        fileBytes = await fsp.readFile(filePath);
+      } catch (error) {
+        log("WARN", `Statement upload: could not read ${filePath}: ${error.message}`);
+        return json(res, 400, { ok: false, message: `Could not open that file: ${error.message}` });
+      }
+
+      const response = await fetch(`${config.apiBaseUrl}/api/reconciliation/statements/from-till`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Api-Key": config.apiKey },
+        body: JSON.stringify({
+          accountNumber: BANK_ACCOUNT_NUMBER,
+          bankProfile: "sbi",
+          base64: fileBytes.toString("base64"),
+        }),
+        signal: AbortSignal.timeout(config.requestTimeoutMs),
+      });
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        log("WARN", `Statement upload rejected by backend: ${result.message || response.status}`);
+        return json(res, response.status, result);
+      }
+
+      log("INFO", `Statement uploaded from ${filePath}: ${result.transactionCount} transactions, ${result.periodFrom} to ${result.periodTo}`);
+      return json(res, 200, result);
+    } catch (error) {
+      log("WARN", `Statement upload failed: ${error.message}`);
+      return json(res, 500, { ok: false, message: error.message });
+    }
+  }
+
+  // Tally asks for its own vouchers on the bank ledger, for a date range, to
+  // be matched against whatever statement was most recently uploaded for
+  // this account. Nothing here writes anything back into Tally - that is the
+  // "create the missing voucher" button, a deliberately separate, later step.
+  if (req.method === "POST" && pathname === "/reconcile") {
+    try {
+      const body = JSON.parse(await readBody(req, 10_000));
+      const fromDate = String(body.fromDate || "").trim(); // YYYYMMDD
+      const toDate = String(body.toDate || "").trim();
+      if (!/^\d{8}$/.test(fromDate) || !/^\d{8}$/.test(toDate)) {
+        return json(res, 400, { ok: false, message: "Need fromDate and toDate as YYYYMMDD." });
+      }
+
+      const query = `<ENVELOPE>
+<HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>Recon</ID></HEADER>
+<BODY><DESC><STATICVARIABLES>
+<SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+<SVFROMDATE TYPE="Date">${fromDate}</SVFROMDATE>
+<SVTODATE TYPE="Date">${toDate}</SVTODATE>
+</STATICVARIABLES>
+<TDL><TDLMESSAGE>
+<COLLECTION NAME="Recon" ISINITIALIZE="Yes">
+<TYPE>Voucher</TYPE>
+<NATIVEMETHOD>VoucherNumber</NATIVEMETHOD>
+<NATIVEMETHOD>VoucherTypeName</NATIVEMETHOD>
+<NATIVEMETHOD>Date</NATIVEMETHOD>
+<NATIVEMETHOD>AllLedgerEntries</NATIVEMETHOD>
+</COLLECTION>
+</TDLMESSAGE></TDL>
+</DESC></BODY></ENVELOPE>`;
+
+      const tallyXml = await tallyRequest(query, "reconcile");
+      if (!tallyXml) {
+        return json(res, 502, { ok: false, message: "Could not reach TallyPrime." });
+      }
+
+      const { transactions: booksTransactions } = parseTallyLedgerEntries(tallyXml, BANK_LEDGER_NAME);
+      log("INFO", `Reconcile ${fromDate}-${toDate}: ${booksTransactions.length} books-side transactions on ${BANK_LEDGER_NAME}`);
+
+      const response = await fetch(`${config.apiBaseUrl}/api/reconciliation/match`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Api-Key": config.apiKey },
+        body: JSON.stringify({
+          accountNumber: BANK_ACCOUNT_NUMBER,
+          periodFrom: `${fromDate.slice(0, 4)}-${fromDate.slice(4, 6)}-${fromDate.slice(6, 8)}`,
+          periodTo: `${toDate.slice(0, 4)}-${toDate.slice(4, 6)}-${toDate.slice(6, 8)}`,
+          booksTransactions,
+        }),
+        signal: AbortSignal.timeout(config.requestTimeoutMs),
+      });
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        log("WARN", `Reconcile match rejected by backend: ${result.message || response.status}`);
+        return json(res, response.status, result);
+      }
+
+      log("INFO", `Reconcile result: matched=${result.matched} bankOnly=${result.bankOnly?.length} booksOnly=${result.booksOnly?.length}`);
+      return json(res, 200, result);
+    } catch (error) {
+      log("WARN", `Reconcile failed: ${error.message}`);
       return json(res, 500, { ok: false, message: error.message });
     }
   }
