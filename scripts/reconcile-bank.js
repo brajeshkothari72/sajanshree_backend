@@ -13,10 +13,12 @@
 const fs = require("fs");
 const sbi = require("../utils/reconciliation/bankProfiles/sbi");
 const { parseBankStatement, validateRunningBalance } = require("../utils/reconciliation/parseBankStatement");
+const { buildBankCsv } = require("../utils/reconciliation/buildCsv");
 
 const path = process.argv[2];
+const outPath = process.argv[3];
 if (!path) {
-  console.error("Usage: node scripts/reconcile-bank.js <path-to-statement.xls>");
+  console.error("Usage: node scripts/reconcile-bank.js <path-to-statement.xls> [output.csv]");
   process.exit(1);
 }
 
@@ -62,3 +64,8 @@ if (check.mismatches.length) {
   process.exit(1);
 }
 console.log(`\nRunning balance matches the bank's own column on every row (opening ${check.opening}, closing ${check.closing.toFixed(2)}).`);
+
+if (outPath) {
+  fs.writeFileSync(outPath, buildBankCsv({ meta, transactions }, check));
+  console.log(`\nWritten: ${outPath}`);
+}
