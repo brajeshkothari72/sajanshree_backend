@@ -73,8 +73,15 @@ const dispatchSlipSchema = new mongoose.Schema(
 // keep fixed, and the shop router needs no configuration at all.
 const tillCommandSchema = new mongoose.Schema(
   {
-    type: { type: String, enum: ["send"], required: true },
-    voucherNumber: { type: String, required: true },
+    // "send" is an invoice for the till to send; "syncBooks" asks it to read the
+    // bank ledger out of Tally and upload it, for the admin panel's reconciliation.
+    type: { type: String, enum: ["send", "syncBooks"], required: true },
+    voucherNumber: {
+      type: String,
+      required: function needsVoucher() { return this.type === "send"; },
+    },
+    // What a command needs beyond a voucher number - for syncBooks, the dates.
+    payload: mongoose.Schema.Types.Mixed,
     partyLedgerName: String,
     status: {
       type: String,

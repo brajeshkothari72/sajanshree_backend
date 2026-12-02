@@ -10,13 +10,15 @@ const sbi = require("../utils/reconciliation/bankProfiles/sbi");
 const { parseBankStatement } = require("../utils/reconciliation/parseBankStatement");
 const { matchTransactions } = require("../utils/reconciliation/matchTransactions");
 const ManualMatch = require("../models/manualMatchModel");
+const BooksSnapshot = require("../models/booksSnapshotModel");
+const { TillCommand } = require("../models/counterModels");
 const { keyBankTransactions, statementDateToIso, applyManualMatches } = require("../utils/reconciliation/manualMatches");
 
 const PROFILES = { sbi };
 
 // --- the owner, uploading a statement from the dashboard --------------------
 async function uploadStatement(req, res) {
-  const { accountNumber, bankProfile, base64 } = req.body || {};
+  const { bankProfile, base64 } = req.body || {};
   if (!accountNumber || !base64) {
     return res.status(400).json({ message: "Need an account number and the statement file." });
   }
@@ -30,6 +32,13 @@ async function uploadStatement(req, res) {
   }
 
   const { meta, transactions } = parseBankStatement(rawText, profile);
+
+  // The statement names its own account ("_00000041662720974"), so the caller
+  // need not - and a hand-typed number that disagreed with the file would file
+  // the statement under the wrong account without a word.
+  const printed = String(meta["Account Number"] || "").replace(/\D/g, "").replace(/^0+/, "");
+  const accountNumber = String(req.body.accountNumber || printed || "");
+  if (!accountNumber) return res.status(400).json({ message: "Could not read the account number from this statement." });
   if (!transactions.length) {
     return res.status(400).json({ message: "No transactions found in that file." });
   }
@@ -81,12 +90,13 @@ async function listStatements(req, res) {
 // Tally itself. Matching the right statement is by account number and period
 // overlap, not an exact date match - the till may ask for a slightly
 // different window than what was uploaded.
-async function matchAgainstStatement(req, res) {
-  const { accountNumber, periodFrom, periodTo, booksTransactions } = req.body || {};
-  if (!accountNumber || !Array.isArray(booksTransactions)) {
-    return res.status(400).json({ message: "Need an account number and the books-side transactions." });
-  }
-
+//
+// The matching itself is one function with two callers: the till's own page,
+// which hands it the vouchers it just read from Tally, and the admin panel,
+// which hands it the last snapshot the till uploaded. Same rules either way -
+// two copies would drift, and "it matched on the till but not in the panel"
+// is not a bug anyone should have to chase.
+async function computeResult(accountNumber, periodFrom, periodTo, booksTransactions) {
   const statement = await BankStatement.findOne({
     accountNumber,
     periodFrom: { $lte: new Date(periodTo) },
@@ -94,9 +104,12 @@ async function matchAgainstStatement(req, res) {
   }).sort({ periodFrom: -1 });
 
   if (!statement) {
-    return res.status(404).json({
-      message: `No bank statement uploaded for account ${accountNumber} covering ${periodFrom} to ${periodTo}. Upload it from the dashboard first.`,
-    });
+    return {
+      status: 404,
+      body: {
+        message: `No bank statement uploaded for account ${accountNumber} covering ${periodFrom} to ${periodTo}. Upload it first.`,
+      },
+    };
   }
 
   // Keys are made over the WHOLE statement, then the period is applied. A row's
@@ -136,19 +149,128 @@ async function matchAgainstStatement(req, res) {
     voucher: `${t.voucherType} ${t.voucherNumber}`,
   });
 
-  res.json({
-    statementPeriod: { from: statement.periodFrom, to: statement.periodTo },
-    matched: result.matched.length,
-    manualMatched: remaining.applied.map((g) => ({
-      id: g.id,
-      note: g.note,
-      createdAt: g.createdAt,
-      bank: g.bank.map(bankRow),
-      books: g.books.map(booksRow),
-    })),
-    bankOnly: result.bankOnly.map(bankRow),
-    booksOnly: result.booksOnly.map(booksRow),
+  return {
+    status: 200,
+    body: {
+      statementPeriod: { from: statement.periodFrom, to: statement.periodTo },
+      matched: result.matched.length,
+      manualMatched: remaining.applied.map((g) => ({
+        id: g.id,
+        note: g.note,
+        createdAt: g.createdAt,
+        bank: g.bank.map(bankRow),
+        books: g.books.map(booksRow),
+      })),
+      bankOnly: result.bankOnly.map(bankRow),
+      booksOnly: result.booksOnly.map(booksRow),
+    },
+  };
+}
+
+// The till's own page: it read Tally a moment ago and sends what it found.
+async function matchAgainstStatement(req, res) {
+  const { accountNumber, periodFrom, periodTo, booksTransactions } = req.body || {};
+  if (!accountNumber || !Array.isArray(booksTransactions)) {
+    return res.status(400).json({ message: "Need an account number and the books-side transactions." });
+  }
+  const out = await computeResult(accountNumber, periodFrom, periodTo, booksTransactions);
+  res.status(out.status).json(out.body);
+}
+
+// --- the admin panel: reconcile against what the till last uploaded ----------
+//
+// Two steps because the backend cannot reach Tally. "Refresh" asks the till
+// (through the same command queue the dispatch slips use) to read the bank
+// ledger and upload it; "reconcile" matches that snapshot. Reconciling does not
+// need the till switched on at that moment - only the refresh does - which is
+// the reason to do it this way rather than asking Tally live each time.
+
+const dayOf = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(String(s || "")) ? new Date(`${s}T00:00:00.000Z`) : null);
+
+// The newest snapshot that covers the whole period asked for.
+const coveringSnapshot = (accountNumber, from, to) =>
+  BooksSnapshot.findOne({ accountNumber, periodFrom: { $lte: from }, periodTo: { $gte: to } }).sort({ syncedAt: -1 });
+
+async function reconcileFromSnapshot(req, res) {
+  const accountNumber = String(req.query.accountNumber || "");
+  const from = dayOf(req.query.from);
+  const to = dayOf(req.query.to);
+  if (!accountNumber || !from || !to) return res.status(400).json({ message: "Need an account and both dates." });
+
+  const snapshot = await coveringSnapshot(accountNumber, from, to);
+  if (!snapshot) {
+    return res.status(409).json({
+      code: "NO_SNAPSHOT",
+      message: "Tally has not been read for these dates yet. Press \"Refresh from Tally\" first.",
+    });
+  }
+
+  // The snapshot may be wider than what was asked for; only the asked-for days.
+  const books = snapshot.transactions
+    .map((t) => t.toObject())
+    .filter((t) => t.date >= from && t.date <= to);
+
+  const out = await computeResult(accountNumber, req.query.from, req.query.to, books);
+  if (out.status === 200) out.body.booksSyncedAt = snapshot.syncedAt;
+  res.status(out.status).json(out.body);
+}
+
+async function requestBooksSync(req, res) {
+  const accountNumber = String(req.body?.accountNumber || "");
+  const from = dayOf(req.body?.from);
+  const to = dayOf(req.body?.to);
+  if (!accountNumber || !from || !to || to < from) return res.status(400).json({ message: "Need an account and a valid date range." });
+
+  // Pressing the button twice is one request, not two reads of Tally.
+  const outstanding = await TillCommand.findOne({
+    type: "syncBooks",
+    status: { $in: ["pending", "claimed"] },
+    "payload.from": req.body.from,
+    "payload.to": req.body.to,
   });
+  if (outstanding) return res.json({ ok: true, duplicate: true, id: outstanding._id });
+
+  const command = await TillCommand.create({ type: "syncBooks", payload: { accountNumber, from: req.body.from, to: req.body.to } });
+  res.status(202).json({ ok: true, id: command._id });
+}
+
+// What the panel polls while it waits: how fresh the data is, and what became
+// of the last request, so a till that is switched off says so rather than
+// leaving a spinner turning for ever.
+async function booksStatus(req, res) {
+  const accountNumber = String(req.query.accountNumber || "");
+  const from = dayOf(req.query.from);
+  const to = dayOf(req.query.to);
+  if (!accountNumber || !from || !to) return res.status(400).json({ message: "Need an account and both dates." });
+
+  const snapshot = await coveringSnapshot(accountNumber, from, to);
+  const command = await TillCommand.findOne({
+    type: "syncBooks",
+    "payload.from": req.query.from,
+    "payload.to": req.query.to,
+  }).sort({ createdAt: -1 });
+
+  res.json({
+    syncedAt: snapshot?.syncedAt || null,
+    transactionCount: snapshot?.transactions.length ?? null,
+    request: command ? { status: command.status, error: command.error, at: command.createdAt } : null,
+  });
+}
+
+// --- the till, uploading a snapshot (shared key) -----------------------------
+async function putBooksSnapshot(req, res) {
+  const { accountNumber, periodFrom, periodTo, transactions } = req.body || {};
+  const from = dayOf(periodFrom);
+  const to = dayOf(periodTo);
+  if (!accountNumber || !from || !to || !Array.isArray(transactions)) {
+    return res.status(400).json({ message: "Need an account, both dates and the transactions." });
+  }
+  const snapshot = await BooksSnapshot.findOneAndUpdate(
+    { accountNumber, periodFrom: from, periodTo: to },
+    { accountNumber, periodFrom: from, periodTo: to, transactions, syncedAt: new Date() },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
+  res.status(201).json({ ok: true, transactionCount: snapshot.transactions.length });
 }
 
 // --- a person matching rows by hand -------------------------------------------
@@ -195,4 +317,14 @@ async function deleteManualMatch(req, res) {
   res.json({ ok: true });
 }
 
-module.exports = { uploadStatement, listStatements, matchAgainstStatement, createManualMatch, deleteManualMatch };
+module.exports = {
+  uploadStatement,
+  listStatements,
+  matchAgainstStatement,
+  createManualMatch,
+  deleteManualMatch,
+  reconcileFromSnapshot,
+  requestBooksSync,
+  booksStatus,
+  putBooksSnapshot,
+};

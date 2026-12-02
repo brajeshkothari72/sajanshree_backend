@@ -270,6 +270,7 @@ async function claimCommands(req, res) {
       type: command.type,
       voucherNumber: command.voucherNumber,
       partyLedgerName: command.partyLedgerName,
+      payload: command.payload,
     });
   }
   res.json(out);
@@ -292,7 +293,10 @@ async function completeCommand(req, res) {
 
   // A failed send must not mark the slip as used, or the page would claim the
   // customer has it when nobody does.
-  if (ok) {
+  //
+  // Only for a send. Other commands (a books sync) carry no voucher number,
+  // and this update would otherwise run for them with an empty filter.
+  if (ok && command.type === "send") {
     await DispatchSlip.updateOne(
       { voucherNumber: command.voucherNumber, usedAt: null },
       { $set: { usedAt: new Date() } }

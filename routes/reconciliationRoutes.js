@@ -1,24 +1,32 @@
 const express = require("express");
 const protect = require("../middleware/authMiddleware");
 const tallyAuth = require("../middleware/tallyAuthMiddleware");
+const ownerOrTill = require("../middleware/ownerOrTillAuth");
 const reconciliation = require("../controllers/reconciliationController");
 
 const router = express.Router();
 
-// --- the owner, on a JWT session ---------------------------------------------
+// --- the owner, on a JWT session (the admin panel) ----------------------------
 router.post("/statements", protect, reconciliation.uploadStatement);
 router.get("/statements", protect, reconciliation.listStatements);
+// Reconcile against the snapshot the till last uploaded. Two steps because the
+// backend cannot reach Tally: ask the till to read it, then match what it sent.
+router.post("/books-sync", protect, reconciliation.requestBooksSync);
+router.get("/books-status", protect, reconciliation.booksStatus);
+router.get("/result", protect, reconciliation.reconcileFromSnapshot);
+
+// --- either: the panel, or the till's own page through the companion ----------
+router.post("/manual-matches", ownerOrTill, reconciliation.createManualMatch);
+router.post("/manual-matches/:id/undo", ownerOrTill, reconciliation.deleteManualMatch);
 
 // --- the till companion, on the shared key -----------------------------------
-// Same upload logic as above, reused as-is - the operator types a file path
-// into Tally instead of a browser, but it is still a base64 file arriving at
-// an HTTP endpoint either way. TDL has no file-picker dialog to show a
-// browse screen with (the same reason the dispatch-slip upload is a web
-// page), but the file turned out to be plain text, so the companion can just
-// read the path the operator typed and forward it - no new parsing needed.
+// The statement upload reused as-is: the till's page picks a file with a real
+// file chooser (TDL cannot show one), but it is still a base64 file arriving at
+// an HTTP endpoint either way.
 router.post("/statements/from-till", tallyAuth, reconciliation.uploadStatement);
+// Matching against what the till has just read, for the till's own page.
 router.post("/match", tallyAuth, reconciliation.matchAgainstStatement);
-router.post("/manual-matches", tallyAuth, reconciliation.createManualMatch);
-router.post("/manual-matches/:id/undo", tallyAuth, reconciliation.deleteManualMatch);
+// The snapshot the panel reconciles against.
+router.post("/books-snapshot", tallyAuth, reconciliation.putBooksSnapshot);
 
 module.exports = router;

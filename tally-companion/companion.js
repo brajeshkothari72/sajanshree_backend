@@ -808,30 +808,12 @@ const server = http.createServer(async (req, res) => {
         return json(res, 400, { ok: false, message: "Need fromDate and toDate as YYYYMMDD." });
       }
 
-      const query = `<ENVELOPE>
-<HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>Recon</ID></HEADER>
-<BODY><DESC><STATICVARIABLES>
-<SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
-<SVFROMDATE TYPE="Date">${fromDate}</SVFROMDATE>
-<SVTODATE TYPE="Date">${toDate}</SVTODATE>
-</STATICVARIABLES>
-<TDL><TDLMESSAGE>
-<COLLECTION NAME="Recon" ISINITIALIZE="Yes">
-<TYPE>Voucher</TYPE>
-<NATIVEMETHOD>VoucherNumber</NATIVEMETHOD>
-<NATIVEMETHOD>VoucherTypeName</NATIVEMETHOD>
-<NATIVEMETHOD>Date</NATIVEMETHOD>
-<NATIVEMETHOD>AllLedgerEntries</NATIVEMETHOD>
-</COLLECTION>
-</TDLMESSAGE></TDL>
-</DESC></BODY></ENVELOPE>`;
-
-      const tallyXml = await tallyRequest(query, "reconcile");
-      if (!tallyXml) {
-        return json(res, 502, { ok: false, message: "Could not reach TallyPrime." });
+      let booksTransactions;
+      try {
+        ({ transactions: booksTransactions } = await readBankLedger(fromDate, toDate));
+      } catch (error) {
+        return json(res, 502, { ok: false, message: error.message });
       }
-
-      const { transactions: booksTransactions } = parseTallyLedgerEntries(tallyXml, BANK_LEDGER_NAME);
       log("INFO", `Reconcile ${fromDate}-${toDate}: ${booksTransactions.length} books-side transactions on ${BANK_LEDGER_NAME}`);
 
       const response = await fetch(`${config.apiBaseUrl}/api/reconciliation/match`, {
@@ -1360,9 +1342,71 @@ async function pushSnapshot() {
 }
 
 // Work the counter asked for while we were not looking.
+// The bank ledger's Receipt / Payment / Contra vouchers for a date range
+// (YYYYMMDD), read straight from Tally. One function for both callers - the
+// till's own page and the admin panel's refresh - so what each sees can never
+// differ because one of them was edited and the other was not.
+async function readBankLedger(fromDate, toDate) {
+  const query = `<ENVELOPE>
+<HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>Recon</ID></HEADER>
+<BODY><DESC><STATICVARIABLES>
+<SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+<SVFROMDATE TYPE="Date">${fromDate}</SVFROMDATE>
+<SVTODATE TYPE="Date">${toDate}</SVTODATE>
+</STATICVARIABLES>
+<TDL><TDLMESSAGE>
+<COLLECTION NAME="Recon" ISINITIALIZE="Yes">
+<TYPE>Voucher</TYPE>
+<NATIVEMETHOD>VoucherNumber</NATIVEMETHOD>
+<NATIVEMETHOD>VoucherTypeName</NATIVEMETHOD>
+<NATIVEMETHOD>Date</NATIVEMETHOD>
+<NATIVEMETHOD>AllLedgerEntries</NATIVEMETHOD>
+</COLLECTION>
+</TDLMESSAGE></TDL>
+</DESC></BODY></ENVELOPE>`;
+
+  const xml = await tallyRequest(query, "bank ledger");
+  if (!xml) throw new Error("Could not reach TallyPrime.");
+  return parseTallyLedgerEntries(xml, BANK_LEDGER_NAME);
+}
+
+// The admin panel asked for a fresh reading of the bank ledger. Done here and
+// now rather than queued like an invoice: the person who asked is watching a
+// spinner, and "Tally is shut" is an answer they want in seconds, not a job
+// that quietly waits until tomorrow. The command is completed either way, so
+// the panel can say which it was.
+async function syncBooks(command) {
+  const { accountNumber, from, to } = command.payload || {};
+  try {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from || "") || !/^\d{4}-\d{2}-\d{2}$/.test(to || "")) {
+      throw new Error("The request carried no valid dates.");
+    }
+    const { transactions } = await readBankLedger(from.replace(/-/g, ""), to.replace(/-/g, ""));
+    const response = await fetch(`${config.apiBaseUrl}/api/reconciliation/books-snapshot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Api-Key": config.apiKey },
+      body: JSON.stringify({ accountNumber: accountNumber || BANK_ACCOUNT_NUMBER, periodFrom: from, periodTo: to, transactions }),
+      signal: AbortSignal.timeout(config.requestTimeoutMs),
+    });
+    if (!response.ok) throw new Error(`The server refused the snapshot (HTTP ${response.status}).`);
+    log("INFO", `Books sync ${from} to ${to}: ${transactions.length} transactions uploaded`);
+    await counterCall(`/commands/${command.id}`, { method: "POST", body: JSON.stringify({ ok: true }) });
+  } catch (error) {
+    log("WARN", `Books sync ${from} to ${to} failed: ${error.message}`);
+    await counterCall(`/commands/${command.id}`, {
+      method: "POST",
+      body: JSON.stringify({ ok: false, error: error.message }),
+    }).catch(() => {});
+  }
+}
+
 async function pollCommands() {
   const commands = await counterCall("/commands");
   for (const command of commands || []) {
+    if (command.type === "syncBooks") {
+      await syncBooks(command);
+      continue;
+    }
     if (command.type !== "send") continue;
 
     const payload = {
