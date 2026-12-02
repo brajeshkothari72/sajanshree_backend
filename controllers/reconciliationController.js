@@ -9,6 +9,8 @@ const BankStatement = require("../models/bankStatementModel");
 const sbi = require("../utils/reconciliation/bankProfiles/sbi");
 const { parseBankStatement } = require("../utils/reconciliation/parseBankStatement");
 const { matchTransactions } = require("../utils/reconciliation/matchTransactions");
+const ManualMatch = require("../models/manualMatchModel");
+const { keyBankTransactions, statementDateToIso, applyManualMatches } = require("../utils/reconciliation/manualMatches");
 
 const PROFILES = { sbi };
 
@@ -97,34 +99,100 @@ async function matchAgainstStatement(req, res) {
     });
   }
 
+  // Keys are made over the WHOLE statement, then the period is applied. A row's
+  // key counts how many identical rows came before it, so filtering first would
+  // renumber them and a saved match could point at the wrong twin.
+  //
   // Dates arrive from Mongo/JSON as strings; the matcher compares real Date
-  // objects, and rebuilding one real "day apart" check on a string would be
-  // its own silent bug.
-  const bankTxns = statement.transactions
-    .filter((t) => t.date >= new Date(periodFrom) && t.date <= new Date(periodTo))
-    .map((t) => ({ ...t.toObject(), date: new Date(t.date) }));
+  // objects, and a "days apart" check on a string would be its own silent bug.
+  const bankTxns = keyBankTransactions(statement.transactions.map((t) => t.toObject()))
+    .map((t) => ({ ...t, date: new Date(t.date) }))
+    .filter((t) => t.date >= new Date(periodFrom) && t.date <= new Date(periodTo));
   const booksTxns = booksTransactions.map((t) => ({ ...t, date: t.date ? new Date(t.date) : null }));
 
-  const result = matchTransactions(bankTxns, booksTxns);
+  // What a person already matched by hand comes out first, so the automatic
+  // matcher only sees what is genuinely left.
+  const manual = await ManualMatch.find({ accountNumber }).sort({ createdAt: 1 });
+  const remaining = applyManualMatches(bankTxns, booksTxns, manual);
+  const result = matchTransactions(remaining.bank, remaining.books);
+
+  // One shape for both sides' dates (YYYY-MM-DD), because a person is reading
+  // them side by side - the statement prints "02-Apr-26", Tally says 20260402.
+  const bankRow = (t) => ({
+    key: t.key,
+    date: statementDateToIso(t.dateRaw),
+    direction: t.direction,
+    amount: t.amount,
+    party: t.partyKey || "(no name)",
+    narration: t.narration,
+    ambiguous: Boolean(t.ambiguousWith),
+  });
+  const booksRow = (t) => ({
+    guid: t.guid,
+    date: t.dateRaw,
+    direction: t.direction,
+    amount: t.amount,
+    party: t.partyKey || "",
+    voucher: `${t.voucherType} ${t.voucherNumber}`,
+  });
 
   res.json({
     statementPeriod: { from: statement.periodFrom, to: statement.periodTo },
     matched: result.matched.length,
-    bankOnly: result.bankOnly.map((t) => ({
-      date: t.dateRaw,
-      direction: t.direction,
-      amount: t.amount,
-      party: t.partyKey || "(no name)",
-      ambiguous: Boolean(t.ambiguousWith),
+    manualMatched: remaining.applied.map((g) => ({
+      id: g.id,
+      note: g.note,
+      createdAt: g.createdAt,
+      bank: g.bank.map(bankRow),
+      books: g.books.map(booksRow),
     })),
-    booksOnly: result.booksOnly.map((t) => ({
-      date: t.dateRaw,
-      direction: t.direction,
-      amount: t.amount,
-      party: t.partyKey || "",
-      voucher: `${t.voucherType} ${t.voucherNumber}`,
-    })),
+    bankOnly: result.bankOnly.map(bankRow),
+    booksOnly: result.booksOnly.map(booksRow),
   });
 }
 
-module.exports = { uploadStatement, listStatements, matchAgainstStatement };
+// --- a person matching rows by hand -------------------------------------------
+const MAX_PER_SIDE = 50;
+const cleanList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x).slice(0, MAX_PER_SIDE) : []);
+
+async function createManualMatch(req, res) {
+  const { accountNumber, note, bankTotal, booksTotal } = req.body || {};
+  const bankKeys = cleanList(req.body?.bankKeys);
+  const bookGuids = cleanList(req.body?.bookGuids);
+
+  // Both sides, always. A match is a statement that these belong together; a
+  // bank row with nothing on the other end is "needs a voucher", not a match.
+  if (!accountNumber || !bankKeys.length || !bookGuids.length) {
+    return res.status(400).json({ message: "A match needs at least one bank row and one Tally voucher." });
+  }
+
+  // A row can only be in one match. The page hides matched rows, so this is
+  // for a stale tab or a double click, not the normal path - and silently
+  // letting a row into two groups would make the second one unreachable.
+  const clash = await ManualMatch.findOne({
+    accountNumber,
+    $or: [{ bankKeys: { $in: bankKeys } }, { bookGuids: { $in: bookGuids } }],
+  });
+  if (clash) {
+    return res.status(409).json({ message: "One of those rows is already matched. Reload the page." });
+  }
+
+  const match = await ManualMatch.create({
+    accountNumber,
+    bankKeys,
+    bookGuids,
+    bankTotal: Number(bankTotal) || 0,
+    booksTotal: Number(booksTotal) || 0,
+    note: String(note || "").slice(0, 300),
+  });
+  res.status(201).json({ ok: true, id: match._id });
+}
+
+// Undoing deletes the match; both sides simply reappear on the next reconcile.
+async function deleteManualMatch(req, res) {
+  const deleted = await ManualMatch.findByIdAndDelete(req.params.id);
+  if (!deleted) return res.status(404).json({ message: "No such match." });
+  res.json({ ok: true });
+}
+
+module.exports = { uploadStatement, listStatements, matchAgainstStatement, createManualMatch, deleteManualMatch };

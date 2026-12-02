@@ -125,9 +125,15 @@ function parseTallyLedgerEntries(rawXml, bankLedgerName) {
     const voucherNumber = (/<VOUCHERNUMBER>([^<]*)/.exec(block) || [, ""])[1].trim();
     const dateMatch = /<DATE[^>]*>(\d{8})/.exec(block);
     const dateRaw = dateMatch ? dateMatch[1] : "";
+    // UTC midnight, not local: a local-midnight Date printed with toISOString()
+    // lands a day EARLY on this IST till, so a voucher dated 2 April showed as
+    // 1 April - and the date is exactly what a person matching by hand reads.
     const date = dateRaw
-      ? new Date(Number(dateRaw.slice(0, 4)), Number(dateRaw.slice(4, 6)) - 1, Number(dateRaw.slice(6, 8)))
+      ? new Date(Date.UTC(Number(dateRaw.slice(0, 4)), Number(dateRaw.slice(4, 6)) - 1, Number(dateRaw.slice(6, 8))))
       : null;
+    // The voucher's own id: numbers shift under Auto Renumber, this does not,
+    // so a match made by hand last week can still find its voucher.
+    const guid = (/<GUID>([^<]*)/.exec(block) || [, ""])[1].trim();
 
     const entries = block.split("<ALLLEDGERENTRIES.LIST>").slice(1).map((entry) => {
       const name = String((/<LEDGERNAME>([^<]*)/.exec(entry) || [, ""])[1])
@@ -155,6 +161,7 @@ function parseTallyLedgerEntries(rawXml, bankLedgerName) {
       partyKey: otherLines[0]?.name || null,
       voucherType,
       voucherNumber,
+      guid,
     });
   }
 
@@ -746,6 +753,42 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, result);
     } catch (error) {
       log("WARN", `Statement upload failed: ${error.message}`);
+      return json(res, 500, { ok: false, message: error.message });
+    }
+  }
+
+  // Matches a person made by hand on the reconciliation page. The page never
+  // sees the API key or the account number - this adds them, as it does for
+  // the upload. Plain JSON, not readTallyBody: that flattens the body, which
+  // is right for Tally's nested scalars and would wreck the arrays here.
+  if (req.method === "POST" && (pathname === "/manual-match" || pathname === "/manual-match/undo")) {
+    try {
+      let body;
+      try {
+        body = JSON.parse(await readBody(req, 100_000));
+      } catch {
+        return json(res, 400, { ok: false, message: "Body must be JSON" });
+      }
+
+      const undo = pathname === "/manual-match/undo";
+      const target = undo
+        ? `${config.apiBaseUrl}/api/reconciliation/manual-matches/${encodeURIComponent(String(body.id || ""))}/undo`
+        : `${config.apiBaseUrl}/api/reconciliation/manual-matches`;
+      if (undo && !body.id) return json(res, 400, { ok: false, message: "No match id given." });
+
+      const response = await fetch(target, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Api-Key": config.apiKey },
+        body: JSON.stringify(undo ? {} : { ...body, accountNumber: BANK_ACCOUNT_NUMBER }),
+        signal: AbortSignal.timeout(config.requestTimeoutMs),
+      });
+      const result = await response.json().catch(() => ({}));
+      log(response.ok ? "INFO" : "WARN",
+        `${undo ? "Undo" : "Manual match"}: ${response.ok ? "ok" : result.message || response.status}` +
+        (undo ? ` (${body.id})` : ` (${(body.bankKeys || []).length} bank + ${(body.bookGuids || []).length} Tally)`));
+      return json(res, response.status, result);
+    } catch (error) {
+      log("WARN", `Manual match failed: ${error.message}`);
       return json(res, 500, { ok: false, message: error.message });
     }
   }

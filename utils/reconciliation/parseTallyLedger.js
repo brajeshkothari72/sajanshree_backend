@@ -33,9 +33,13 @@ function xmlUnescape(value) {
     .trim();
 }
 
+// UTC midnight, not local. A local-midnight Date printed with toISOString()
+// lands a day EARLY on any machine east of Greenwich - this one is on IST, so
+// a voucher dated 2 April printed as 1 April. That is not cosmetic: the date
+// is what a person matching by hand is looking at.
 function parseTallyDate(value) {
   const m = /^(\d{4})(\d{2})(\d{2})$/.exec(String(value || "").trim());
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+  return m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) : null;
 }
 
 /**
@@ -53,6 +57,9 @@ function parseTallyLedger(rawXml, bankLedgerName) {
     if (!["Receipt", "Payment", "Contra"].includes(voucherType)) continue;
 
     const voucherNumber = (/<VOUCHERNUMBER>([^<]*)/.exec(block) || [, ""])[1].trim();
+    // The voucher's own id. Numbers shift under Auto Renumber; this does not,
+    // which is what lets a match a person made last week still find its voucher.
+    const guid = (/<GUID>([^<]*)/.exec(block) || [, ""])[1].trim();
     const date = parseTallyDate((/<DATE[^>]*>([^<]*)/.exec(block) || [, ""])[1]);
 
     const entries = block.split("<ALLLEDGERENTRIES.LIST>").slice(1).map((entry) => {
@@ -86,6 +93,7 @@ function parseTallyLedger(rawXml, bankLedgerName) {
       partyKey: otherLines[0]?.name || null,
       voucherType,
       voucherNumber,
+      guid,
     });
   }
 

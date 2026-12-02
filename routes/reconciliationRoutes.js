@@ -18,5 +18,7 @@ router.get("/statements", protect, reconciliation.listStatements);
 // read the path the operator typed and forward it - no new parsing needed.
 router.post("/statements/from-till", tallyAuth, reconciliation.uploadStatement);
 router.post("/match", tallyAuth, reconciliation.matchAgainstStatement);
+router.post("/manual-matches", tallyAuth, reconciliation.createManualMatch);
+router.post("/manual-matches/:id/undo", tallyAuth, reconciliation.deleteManualMatch);
 
 module.exports = router;

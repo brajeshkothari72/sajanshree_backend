@@ -11,35 +11,79 @@
   header { background:var(--navy); color:#fff; padding:14px 24px; }
   header h1 { margin:0; font-size:19px; font-weight:600; }
   header p { margin:2px 0 0; font-size:13px; opacity:.8; }
-  main { max-width:1000px; margin:0 auto; padding:20px 24px 60px; }
-  .card { border:1px solid var(--rule); border-radius:10px; padding:18px 20px; margin-bottom:18px; }
-  .card h2 { margin:0 0 4px; font-size:16px; color:var(--navy); }
-  .card .hint { margin:0 0 14px; font-size:14px; color:var(--muted); }
+  main { max-width:1240px; margin:0 auto; padding:20px 24px 130px; }
+  .card-box { border:1px solid var(--rule); border-radius:10px; padding:18px 20px; margin-bottom:18px; }
+  .card-box h2 { margin:0 0 4px; font-size:16px; color:var(--navy); }
+  .card-box .hint { margin:0 0 14px; font-size:14px; color:var(--muted); }
   .row { display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap; }
   label { display:block; font-size:13px; font-weight:600; color:var(--muted); margin-bottom:4px; }
-  input[type=date], input[type=file] { padding:9px 10px; font-size:15px; border:1px solid var(--rule); border-radius:6px; background:#fff; }
+  input[type=date], input[type=file], input[type=text] { padding:9px 10px; font-size:15px; border:1px solid var(--rule); border-radius:6px; background:#fff; }
   button { padding:10px 20px; font-size:15px; font-weight:600; color:#fff; background:var(--navy); border:0; border-radius:6px; cursor:pointer; }
-  button:disabled { background:#9AA6BC; cursor:not-allowed; }
+  button.plain { color:var(--navy); background:#fff; border:2px solid var(--navy); padding:8px 16px; }
+  button.small { padding:5px 12px; font-size:13px; }
+  button:disabled { background:#9AA6BC; border-color:#9AA6BC; color:#fff; cursor:not-allowed; }
   .status { margin-top:12px; padding:10px 14px; border-radius:6px; font-size:15px; display:none; }
   .status.ok { background:#E7F6EC; color:var(--green); display:block; }
   .status.err { background:#FDECEC; color:var(--red); display:block; }
   .status.wait { background:var(--band); color:var(--muted); display:block; }
-  .tiles { display:flex; gap:14px; flex-wrap:wrap; margin:6px 0 20px; }
-  .tile { flex:1; min-width:200px; border:1px solid var(--rule); border-radius:10px; padding:14px 18px; }
-  .tile b { display:block; font-size:30px; color:var(--navy); line-height:1.1; }
-  .tile span { font-size:14px; color:var(--muted); }
+
+  .tiles { display:flex; gap:14px; flex-wrap:wrap; margin:6px 0 16px; }
+  .tile { flex:1; min-width:190px; border:1px solid var(--rule); border-radius:10px; padding:12px 16px; }
+  .tile b { display:block; font-size:28px; color:var(--navy); line-height:1.1; }
+  .tile span { font-size:13px; color:var(--muted); }
   .tile.good b { color:var(--green); }
   .tile.warn b { color:var(--amber); }
-  h3 { margin:22px 0 4px; font-size:16px; color:var(--navy); }
-  .sub { margin:0 0 8px; font-size:14px; color:var(--muted); }
-  table { width:100%; border-collapse:collapse; font-size:14px; }
-  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--rule); }
-  th { font-size:12px; text-transform:uppercase; color:var(--muted); background:var(--band); }
-  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
-  .in { color:var(--green); font-weight:600; }
-  .out { color:var(--red); font-weight:600; }
-  .tag { display:inline-block; font-size:12px; font-weight:600; padding:2px 8px; border-radius:10px; background:#FFF1B8; color:var(--amber); }
-  .none { color:var(--muted); font-size:14px; padding:6px 0; }
+
+  .howto { background:var(--band); border-radius:8px; padding:10px 14px; font-size:14px; margin-bottom:12px; }
+  .toolbar { margin-bottom:12px; }
+  .toolbar input { width:min(420px,100%); }
+
+  /* The two lists sit side by side and scroll independently: dragging a row
+     from one onto a row in the other only works if both are on screen. */
+  .board { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start; }
+  @media (max-width:860px) { .board { grid-template-columns:1fr; } }
+  .col h3 { margin:0 0 2px; font-size:15px; color:var(--navy); }
+  .col .sub { margin:0 0 8px; font-size:13px; color:var(--muted); }
+  .list { max-height:62vh; overflow:auto; padding:4px 6px 4px 2px; border:1px solid var(--rule); border-radius:10px; background:#FAFBFD; min-height:80px; }
+  .none { color:var(--muted); font-size:14px; padding:14px; }
+
+  .rowcard { display:block; background:#fff; border:2px solid var(--rule); border-radius:8px; padding:8px 12px; margin:6px; cursor:pointer; user-select:none; }
+  .rowcard:hover { border-color:#9AA6BC; }
+  .rowcard:focus-visible { outline:3px solid var(--navy); }
+  .rowcard.selected { border-color:var(--navy); background:#EEF3FB; box-shadow:0 0 0 2px var(--navy); }
+  .rowcard.suggest { border-color:var(--green); box-shadow:0 0 0 2px #BFE3CD; }
+  .rowcard.dim { opacity:.3; cursor:not-allowed; }
+  .rowcard.dragging { opacity:.45; }
+  .rowcard.over { outline:3px dashed var(--green); outline-offset:1px; }
+  .top { display:flex; justify-content:space-between; align-items:baseline; gap:10px; }
+  .date { font-size:13px; color:var(--muted); }
+  .amt { font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .in .amt { color:var(--green); }
+  .out .amt { color:var(--red); }
+  .dir { font-size:12px; font-weight:700; margin-left:8px; }
+  .in .dir { color:var(--green); }
+  .out .dir { color:var(--red); }
+  .party { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .meta { font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tag { display:inline-block; font-size:11px; font-weight:700; padding:1px 7px; border-radius:10px; background:#FFF1B8; color:var(--amber); margin-top:3px; }
+
+  details { margin-top:22px; border:1px solid var(--rule); border-radius:10px; padding:10px 16px; }
+  summary { cursor:pointer; font-weight:600; color:var(--navy); }
+  .hand { display:flex; justify-content:space-between; gap:14px; align-items:center; padding:9px 0; border-top:1px solid var(--rule); font-size:14px; }
+  .hand:first-of-type { border-top:0; }
+  .hand .what { flex:1; min-width:0; }
+  .hand .diff { color:var(--amber); font-weight:600; }
+
+  #bar { display:none; position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:2px solid var(--navy); box-shadow:0 -4px 16px rgba(0,0,0,.12); padding:12px 24px; z-index:20; }
+  #bar .inner { max-width:1240px; margin:0 auto; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  #bar .sums { flex:1; min-width:260px; font-size:15px; }
+  #bar .sums b { font-variant-numeric:tabular-nums; }
+  #bar .diff { font-weight:700; }
+  #bar .diff.zero { color:var(--green); }
+  #bar .diff.off { color:var(--amber); }
+  #bar input { width:230px; }
+  #toast { position:fixed; top:16px; right:16px; max-width:380px; padding:12px 16px; border-radius:8px; font-size:15px; color:#fff; background:var(--navy); box-shadow:0 4px 16px rgba(0,0,0,.2); display:none; z-index:30; }
+  #toast.err { background:var(--red); }
   #result { display:none; }
 </style>
 </head>
@@ -50,7 +94,7 @@
 </header>
 
 <main>
-  <div class="card">
+  <div class="card-box">
     <h2>1. Upload the bank statement</h2>
     <p class="hint">The statement downloaded from SBI net banking (the .xls file). Uploading the same period again replaces the earlier copy.</p>
     <div class="row">
@@ -60,9 +104,9 @@
     <div class="status" id="uploadStatus"></div>
   </div>
 
-  <div class="card">
+  <div class="card-box">
     <h2>2. Reconcile against Tally</h2>
-    <p class="hint">Reads this company's Receipt, Payment and Contra vouchers on the bank ledger for the dates below, and matches them to the uploaded statement.</p>
+    <p class="hint">Reads this company's Receipt, Payment and Contra vouchers on the bank ledger for the dates below. Anything with the same amount and a close date is matched automatically; the rest is yours to match by hand.</p>
     <div class="row">
       <div><label for="from">From</label><input type="date" id="from"></div>
       <div><label for="to">To</label><input type="date" id="to"></div>
@@ -73,33 +117,71 @@
 
   <div id="result">
     <div class="tiles">
-      <div class="tile good"><b id="nMatched">0</b><span>matched — in both</span></div>
-      <div class="tile warn"><b id="nBank">0</b><span>in the bank statement, not found in Tally</span></div>
-      <div class="tile warn"><b id="nBooks">0</b><span>in Tally, not found in the bank statement</span></div>
+      <div class="tile good"><b id="nAuto">0</b><span>matched automatically</span></div>
+      <div class="tile good"><b id="nHand">0</b><span>matched by hand</span></div>
+      <div class="tile warn"><b id="nBank">0</b><span>in the bank, not found in Tally</span></div>
+      <div class="tile warn"><b id="nBooks">0</b><span>in Tally, not found in the bank</span></div>
     </div>
 
-    <h3>In the bank statement, not found in Tally</h3>
-    <p class="sub">Money that moved but has no voucher. These need a voucher entered — unless marked, which means several Tally entries look equally likely and a person has to pick.</p>
-    <div id="bankOnly"></div>
+    <div class="howto">
+      <b>Matching by hand:</b> click a row on each side, then press <b>Match</b> — or just <b>drag a row from one side onto a row on the other</b>.
+      Pick several rows on one side when one transfer covers two vouchers. Names don't need to look alike; amounts don't need to agree.
+    </div>
+    <div class="toolbar"><input type="text" id="search" placeholder="Search a name or an amount…" autocomplete="off"></div>
 
-    <h3>In Tally, not found in the bank statement</h3>
-    <p class="sub">Vouchers with no matching bank movement in the period — not yet cleared, entered against the wrong date, or paid from another account.</p>
-    <div id="booksOnly"></div>
+    <div class="board">
+      <section class="col">
+        <h3>In the bank statement, not found in Tally</h3>
+        <p class="sub">Money that moved with no voucher — or one you can pair up on the right.</p>
+        <div class="list" id="bankList"></div>
+      </section>
+      <section class="col">
+        <h3>In Tally, not found in the bank statement</h3>
+        <p class="sub">Vouchers with no bank movement yet — or one you can pair up on the left.</p>
+        <div class="list" id="booksList"></div>
+      </section>
+    </div>
+
+    <details id="handBox">
+      <summary id="handSummary">Matched by hand (0)</summary>
+      <div id="handList"></div>
+    </details>
   </div>
 </main>
+
+<div id="bar">
+  <div class="inner">
+    <div class="sums" id="sums"></div>
+    <input type="text" id="note" placeholder="Why? e.g. bank charge deducted (optional)" maxlength="300" autocomplete="off">
+    <button id="match">Match</button>
+    <button class="plain" id="clear">Clear</button>
+  </div>
+</div>
+<div id="toast"></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const rupees = (n) => Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const sum = (rows) => rows.reduce((s, r) => s + Number(r.amount || 0), 0);
+const fmtDate = (iso) => iso
+  ? new Date(iso + "T00:00:00Z").toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" })
+  : "—";
 
-function status(el, kind, text) {
-  el.className = "status " + kind;
-  el.textContent = text;
+function status(el, kind, text) { el.className = "status " + kind; el.textContent = text; }
+
+let toastTimer;
+function toast(text, isErr) {
+  const t = $("toast");
+  t.textContent = text;
+  t.className = isErr ? "err" : "";
+  t.style.display = "block";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.display = "none"; }, 4200);
 }
 
-// --- 1. upload ----------------------------------------------------------------
+// ── 1. upload ────────────────────────────────────────────────────────────────
 $("file").onchange = () => { $("upload").disabled = !$("file").files[0]; };
 
 $("upload").onclick = async () => {
@@ -108,7 +190,6 @@ $("upload").onclick = async () => {
   $("upload").disabled = true;
   status($("uploadStatus"), "wait", "Uploading " + file.name + " …");
   try {
-    // The file goes up as base64, the same way the dispatch-slip photos do.
     const base64 = await new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(String(r.result).split(",")[1]);
@@ -126,7 +207,6 @@ $("upload").onclick = async () => {
     const from = String(body.periodFrom).slice(0, 10);
     const to = String(body.periodTo).slice(0, 10);
     status($("uploadStatus"), "ok", `Uploaded: ${body.transactionCount} transactions, ${from} to ${to}.`);
-    // The dates to reconcile are, almost always, the ones just uploaded.
     $("from").value = from;
     $("to").value = to;
   } catch (e) {
@@ -135,16 +215,10 @@ $("upload").onclick = async () => {
   $("upload").disabled = false;
 };
 
-// --- 2. reconcile -------------------------------------------------------------
-function table(rows, columns, empty) {
-  if (!rows.length) return '<div class="none">' + empty + "</div>";
-  return "<table><tr>" + columns.map((c) => `<th class="${c.num ? "num" : ""}">${c.head}</th>`).join("") + "</tr>" +
-    rows.map((r) => "<tr>" + columns.map((c) => `<td class="${c.num ? "num" : ""}">${c.cell(r)}</td>`).join("") + "</tr>").join("") +
-    "</table>";
-}
-
-const direction = (r) => r.direction === "in"
-  ? '<span class="in">Received</span>' : '<span class="out">Paid</span>';
+// ── 2. reconcile ─────────────────────────────────────────────────────────────
+let data = null;            // the latest result; matching edits it in place
+const selBank = new Set();  // keys of selected bank rows
+const selBooks = new Set(); // guids of selected Tally rows
 
 $("go").onclick = async () => {
   const from = $("from").value.replace(/-/g, "");
@@ -163,33 +237,234 @@ $("go").onclick = async () => {
     const body = await resp.json();
     if (!resp.ok) throw new Error(body.message || "Reconciliation failed.");
 
-    $("nMatched").textContent = body.matched;
-    $("nBank").textContent = body.bankOnly.length;
-    $("nBooks").textContent = body.booksOnly.length;
-
-    $("bankOnly").innerHTML = table(body.bankOnly, [
-      { head: "Date", cell: (r) => esc(r.date) },
-      { head: "", cell: direction },
-      { head: "Amount (₹)", num: true, cell: (r) => rupees(r.amount) },
-      { head: "Party in the bank statement", cell: (r) => esc(r.party) },
-      { head: "", cell: (r) => r.ambiguous ? '<span class="tag">several equally likely — pick by hand</span>' : "" },
-    ], "Nothing — every bank movement has a voucher in Tally.");
-
-    $("booksOnly").innerHTML = table(body.booksOnly, [
-      { head: "Date", cell: (r) => esc(r.date) },
-      { head: "", cell: direction },
-      { head: "Amount (₹)", num: true, cell: (r) => rupees(r.amount) },
-      { head: "Party in Tally", cell: (r) => esc(r.party) },
-      { head: "Voucher", cell: (r) => esc(r.voucher) },
-    ], "Nothing — every Tally voucher appears in the bank statement.");
-
+    data = body;
+    selBank.clear();
+    selBooks.clear();
     $("result").style.display = "block";
     status($("reconStatus"), "ok", "Done.");
+    render();
   } catch (e) {
     status($("reconStatus"), "err", e.message);
   }
   $("go").disabled = false;
 };
+
+// ── the matching board ───────────────────────────────────────────────────────
+const bankRow = (key) => data.bankOnly.find((r) => r.key === key);
+const booksRow = (guid) => data.booksOnly.find((r) => r.guid === guid);
+const selectedBank = () => [...selBank].map(bankRow).filter(Boolean);
+const selectedBooks = () => [...selBooks].map(booksRow).filter(Boolean);
+
+// Received and Paid never belong together, so once anything is picked the
+// other direction is switched off rather than left to be matched by mistake.
+function selectedDirection() {
+  const first = selectedBank()[0] || selectedBooks()[0];
+  return first ? first.direction : null;
+}
+
+const byDate = (a, b) => (a.date || "").localeCompare(b.date || "") || a.amount - b.amount;
+
+function render() {
+  if (!data) return;
+  const dir = selectedDirection();
+  const q = $("search").value.trim().toLowerCase().replace(/,/g, "");
+  const shown = (r) => !q || [r.party, r.narration, r.voucher, String(r.amount), rupees(r.amount).replace(/,/g, "")]
+    .some((v) => String(v || "").toLowerCase().includes(q));
+
+  // With rows picked on one side only, outline the rows on the other whose
+  // amount would make the two sides agree - the likeliest partners.
+  const bankTotal = sum(selectedBank());
+  const booksTotal = sum(selectedBooks());
+  const suggestBooks = selBank.size && !selBooks.size ? bankTotal : null;
+  const suggestBank = selBooks.size && !selBank.size ? booksTotal : null;
+  const same = (a, b) => Math.abs(a - b) < 0.005;
+
+  const card = (side, r, id, isSelected, suggested) => {
+    const cls = ["rowcard", r.direction, isSelected ? "selected" : "", suggested ? "suggest" : "",
+      dir && r.direction !== dir ? "dim" : ""].join(" ");
+    const meta = side === "bank" ? r.narration : r.voucher;
+    return `<div class="${cls}" draggable="true" tabindex="0" role="button" data-side="${side}" data-id="${encodeURIComponent(id)}">
+      <div class="top"><span class="date">${fmtDate(r.date)}<span class="dir">${r.direction === "in" ? "RECEIVED" : "PAID"}</span></span><span class="amt">₹${rupees(r.amount)}</span></div>
+      <div class="party">${esc(r.party)}</div>
+      <div class="meta" title="${esc(meta)}">${esc(meta)}</div>
+      ${r.ambiguous ? '<span class="tag">several equally likely</span>' : ""}
+    </div>`;
+  };
+
+  const bankRows = data.bankOnly.filter(shown).sort(byDate);
+  const booksRows = data.booksOnly.filter(shown).sort(byDate);
+  $("bankList").innerHTML = bankRows.length
+    ? bankRows.map((r) => card("bank", r, r.key, selBank.has(r.key), suggestBank !== null && r.direction === dir && same(r.amount, suggestBank))).join("")
+    : '<div class="none">' + (data.bankOnly.length ? "Nothing matches that search." : "Nothing left — every bank movement is matched.") + "</div>";
+  $("booksList").innerHTML = booksRows.length
+    ? booksRows.map((r) => card("books", r, r.guid, selBooks.has(r.guid), suggestBooks !== null && r.direction === dir && same(r.amount, suggestBooks))).join("")
+    : '<div class="none">' + (data.booksOnly.length ? "Nothing matches that search." : "Nothing left — every Tally voucher is matched.") + "</div>";
+
+  $("nAuto").textContent = data.matched;
+  $("nHand").textContent = data.manualMatched.length;
+  $("nBank").textContent = data.bankOnly.length;
+  $("nBooks").textContent = data.booksOnly.length;
+
+  renderBar(bankTotal, booksTotal);
+  renderHand();
+}
+
+function renderBar(bankTotal, booksTotal) {
+  const nb = selBank.size, nk = selBooks.size;
+  $("bar").style.display = nb || nk ? "block" : "none";
+  if (!nb && !nk) return;
+  const diff = bankTotal - booksTotal;
+  const both = nb && nk;
+  $("sums").innerHTML =
+    `Bank: <b>${nb} row${nb === 1 ? "" : "s"} · ₹${rupees(bankTotal)}</b> &nbsp;·&nbsp; Tally: <b>${nk} voucher${nk === 1 ? "" : "s"} · ₹${rupees(booksTotal)}</b>` +
+    (both ? ` &nbsp;·&nbsp; <span class="diff ${Math.abs(diff) < 0.005 ? "zero" : "off"}">${Math.abs(diff) < 0.005 ? "amounts agree" : "differ by ₹" + rupees(Math.abs(diff))}</span>`
+          : ` &nbsp;·&nbsp; <span class="diff off">now pick ${nb ? "a Tally voucher" : "a bank row"}</span>`);
+  $("match").disabled = !both;
+}
+
+function renderHand() {
+  const list = data.manualMatched;
+  $("handSummary").textContent = `Matched by hand (${list.length})`;
+  $("handList").innerHTML = list.length ? list.map((g) => {
+    const bt = sum(g.bank), kt = sum(g.books);
+    const diff = bt - kt;
+    return `<div class="hand"><div class="what">
+      <b>₹${rupees(bt)}</b> in the bank (${g.bank.map((r) => esc(r.party)).join(", ") || "not in this period"})
+      ↔ <b>₹${rupees(kt)}</b> in Tally (${g.books.map((r) => esc(r.party)).join(", ") || "not in this period"})
+      ${Math.abs(diff) > 0.005 ? `<span class="diff">· differ by ₹${rupees(Math.abs(diff))}</span>` : ""}
+      ${g.note ? `<div class="meta">${esc(g.note)}</div>` : ""}
+    </div><button class="plain small" data-undo="${esc(g.id)}">Undo</button></div>`;
+  }).join("") : '<div class="none">Nothing matched by hand yet.</div>';
+}
+
+// One path for every way of matching: the Match button, and a drop.
+async function doMatch(bankKeys, bookGuids, note) {
+  const bank = bankKeys.map(bankRow).filter(Boolean);
+  const books = bookGuids.map(booksRow).filter(Boolean);
+  if (!bank.length || !books.length) return;
+
+  const bt = sum(bank), kt = sum(books);
+  if (Math.abs(bt - kt) > 0.005 &&
+      !confirm(`These differ by ₹${rupees(Math.abs(bt - kt))}\n\nBank ₹${rupees(bt)}   ·   Tally ₹${rupees(kt)}\n\nMatch them anyway?`)) return;
+
+  try {
+    const resp = await fetch("/manual-match", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bankKeys, bookGuids, bankTotal: bt, booksTotal: kt, note }),
+    });
+    const body = await resp.json();
+    if (!resp.ok) throw new Error(body.message || "Could not save the match.");
+
+    // The server has it; mirror that here instead of re-reading Tally (slow).
+    data.bankOnly = data.bankOnly.filter((r) => !bankKeys.includes(r.key));
+    data.booksOnly = data.booksOnly.filter((r) => !bookGuids.includes(r.guid));
+    data.manualMatched.push({ id: body.id, note, createdAt: new Date().toISOString(), bank, books });
+    selBank.clear();
+    selBooks.clear();
+    $("note").value = "";
+    render();
+    toast(`Matched ₹${rupees(bt)}.`);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function undoMatch(id) {
+  try {
+    const resp = await fetch("/manual-match/undo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    const body = await resp.json();
+    if (!resp.ok) throw new Error(body.message || "Could not undo.");
+
+    const g = data.manualMatched.find((m) => m.id === id);
+    if (g) {
+      // Both sides come back exactly as they were - the rows are all still here.
+      data.bankOnly.push(...g.bank.map((r) => ({ ...r, ambiguous: false })));
+      data.booksOnly.push(...g.books);
+      data.manualMatched = data.manualMatched.filter((m) => m.id !== id);
+    }
+    render();
+    toast("Match undone.");
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+// ── interaction ──────────────────────────────────────────────────────────────
+function toggle(side, id) {
+  const set = side === "bank" ? selBank : selBooks;
+  const row = side === "bank" ? bankRow(id) : booksRow(id);
+  if (!row) return;
+  const dir = selectedDirection();
+  if (!set.has(id) && dir && row.direction !== dir) {
+    return toast("Received and Paid can't be matched together.", true);
+  }
+  set.has(id) ? set.delete(id) : set.add(id);
+  render();
+}
+
+const cardOf = (el) => el.closest(".rowcard");
+const idOf = (c) => decodeURIComponent(c.dataset.id);
+const rowOf = (c) => (c.dataset.side === "bank" ? bankRow(idOf(c)) : booksRow(idOf(c)));
+
+document.addEventListener("click", (e) => {
+  const c = cardOf(e.target);
+  if (c) return toggle(c.dataset.side, idOf(c));
+  const u = e.target.closest("[data-undo]");
+  if (u) undoMatch(u.dataset.undo);
+});
+
+document.addEventListener("keydown", (e) => {
+  const c = cardOf(e.target);
+  if (c && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(c.dataset.side, idOf(c)); }
+});
+
+let drag = null;
+document.addEventListener("dragstart", (e) => {
+  const c = cardOf(e.target);
+  if (!c) return;
+  drag = { side: c.dataset.side, id: idOf(c) };
+  e.dataTransfer.setData("text/plain", drag.id); // Firefox refuses to start a drag without data
+  e.dataTransfer.effectAllowed = "move";
+  c.classList.add("dragging");
+});
+document.addEventListener("dragend", () => {
+  drag = null;
+  document.querySelectorAll(".dragging,.over").forEach((el) => el.classList.remove("dragging", "over"));
+});
+document.addEventListener("dragover", (e) => {
+  const c = cardOf(e.target);
+  if (!drag || !c || c.dataset.side === drag.side) return;
+  e.preventDefault(); // this is what makes the card a valid drop target
+  c.classList.add("over");
+});
+document.addEventListener("dragleave", (e) => {
+  const c = cardOf(e.target);
+  if (c) c.classList.remove("over");
+});
+document.addEventListener("drop", (e) => {
+  const c = cardOf(e.target);
+  if (!drag || !c || c.dataset.side === drag.side) return;
+  e.preventDefault();
+  const from = drag;
+  const dragged = from.side === "bank" ? bankRow(from.id) : booksRow(from.id);
+  const target = rowOf(c);
+  if (!dragged || !target) return;
+  if (dragged.direction !== target.direction) {
+    return toast("Received and Paid can't be matched together.", true);
+  }
+  const bankKey = from.side === "bank" ? from.id : idOf(c);
+  const bookGuid = from.side === "bank" ? idOf(c) : from.id;
+  doMatch([bankKey], [bookGuid], "");
+});
+
+$("search").oninput = render;
+$("match").onclick = () => doMatch([...selBank], [...selBooks], $("note").value.trim());
+$("clear").onclick = () => { selBank.clear(); selBooks.clear(); render(); };
 </script>
 </body>
 </html>
