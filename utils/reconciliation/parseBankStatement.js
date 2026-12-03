@@ -10,14 +10,19 @@
 
 const MONTHS = { Jan:0,Feb:1,Mar:2,Apr:3,May:4,Jun:5,Jul:6,Aug:7,Sep:8,Oct:9,Nov:10,Dec:11 };
 
+// SBI prints dates two ways depending on the export: "02-Apr-26" (savings) and
+// "2 Apr 2026" (the cash-credit statement).
+const DATE_RE = /^(\d{1,2})[- ]([A-Za-z]{3})[- ](\d{4}|\d{2})$/;
+
 // "DD-Mon-YY", e.g. "02-Apr-26". Not new Date("02-Apr-26") - that format is
 // not reliably parsed across JS engines, and silently returning Invalid Date
 // here would surface as a transaction that mysteriously can't be date-matched
 // rather than as the parsing bug it actually is.
 function parseStatementDate(value) {
-  const m = /^(\d{2})-([A-Za-z]{3})-(\d{2})$/.exec(String(value || "").trim());
+  const m = DATE_RE.exec(String(value || "").trim());
   if (!m || !(m[2] in MONTHS)) return null;
-  return new Date(2000 + Number(m[3]), MONTHS[m[2]], Number(m[1]));
+  const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+  return new Date(year, MONTHS[m[2]], Number(m[1]));
 }
 
 // Indian comma grouping, quoted, sometimes negative: "-1,23,456.78".
@@ -61,7 +66,7 @@ function parseBankStatement(rawText, profile) {
 
   const transactions = [];
   for (const line of lines) {
-    if (!/^\d{2}-[A-Za-z]{3}-\d{2}\t/.test(line)) continue;
+    if (!/^\d{1,2}[- ][A-Za-z]{3}[- ]\d{2,4}\s*\t/.test(line)) continue;
     const columns = line.split("\t");
     const [txnDateCol, , descriptionCol, refCol, , debitCol, creditCol, balanceCol] = columns;
 

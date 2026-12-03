@@ -126,3 +126,10 @@ test('names the exact row where a sign or amount error breaks the running balanc
   assert.strictEqual(check.mismatches.length, 1);
   assert.strictEqual(check.mismatches[0].dateRaw, '02-Jan-26');
 });
+
+test('reads the "2 Apr 2026" date style the cash-credit export uses', () => {
+  const { parseStatementDate } = require('../utils/reconciliation/parseBankStatement');
+  assert.strictEqual(parseStatementDate('2 Apr 2026 ').getTime(), new Date(2026, 3, 2).getTime());
+  assert.strictEqual(parseStatementDate('02-Apr-26').getTime(), new Date(2026, 3, 2).getTime());
+  assert.strictEqual(parseStatementDate('nonsense'), null);
+});
