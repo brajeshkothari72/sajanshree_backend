@@ -21,9 +21,8 @@ const PROFILES = { sbi };
 // --- the owner, uploading a statement from the dashboard --------------------
 async function uploadStatement(req, res) {
   const { bankProfile, base64 } = req.body || {};
-  if (!accountNumber || !base64) {
-    return res.status(400).json({ message: "Need an account number and the statement file." });
-  }
+  // The account number is read from the statement itself below, so only the file is required here.
+  if (!base64) return res.status(400).json({ message: "Need the statement file." });
 
   const profile = PROFILES[bankProfile || "sbi"];
   if (!profile) return res.status(400).json({ message: `No parser for bank "${bankProfile}" yet.` });
