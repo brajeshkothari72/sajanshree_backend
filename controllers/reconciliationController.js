@@ -207,6 +207,8 @@ async function computeResult(accountNumber, periodFrom, periodTo, booksTransacti
       // Said, not silently dropped: nothing should vanish from the page.
       outsideStatement: { count: booksOutside, from: dayIso(statement.periodFrom), to: dayIso(statement.periodTo) },
       matched: result.matched.length,
+      // Every automatic pair, so the person can check what was decided for them.
+      matchedPairs: result.matched.map((m) => ({ bank: bankRow(m.bank), books: booksRow(m.books), confidence: m.confidence })),
       manualMatched: remaining.applied.map((g) => ({
         id: g.id,
         note: g.note,

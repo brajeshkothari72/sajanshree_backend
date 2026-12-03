@@ -26,8 +26,10 @@ function keyBankTransactions(transactions) {
 // across a timezone, which is the last thing a person matching by date needs.
 const MONTHS = { Jan: "01", Feb: "02", Mar: "03", Apr: "04", May: "05", Jun: "06", Jul: "07", Aug: "08", Sep: "09", Oct: "10", Nov: "11", Dec: "12" };
 function statementDateToIso(dateRaw) {
-  const m = /^(\d{2})-([A-Za-z]{3})-(\d{2})$/.exec(String(dateRaw || "").trim());
-  return m && MONTHS[m[2]] ? `20${m[3]}-${MONTHS[m[2]]}-${m[1]}` : "";
+  // Both of SBI's styles: "02-Apr-26" and "2 Apr 2026".
+  const m = /^(\d{1,2})[- ]([A-Za-z]{3})[- ](\d{4}|\d{2})$/.exec(String(dateRaw || "").trim());
+  if (!m || !MONTHS[m[2]]) return "";
+  return `${m[3].length === 2 ? `20${m[3]}` : m[3]}-${MONTHS[m[2]]}-${m[1].padStart(2, "0")}`;
 }
 
 /**
