@@ -12,13 +12,21 @@ tags:
     description: Order management (protected)
   - name: Products
     description: Product configuration
+  - name: Factory
+    description: Factory system. Not mounted unless FACTORY_ENABLED=true (otherwise 404).
 
 
 paths:
   /api/users/register:
     post:
       tags: [Users]
-      summary: Register a new user
+      summary: Register a new user (Admin only)
+      description: >
+        Requires a logged-in Admin (Bearer token). Anonymous registration was
+        removed: it let anyone create an Admin account. `role` is optional and
+        defaults to Staff; any value other than Admin/Staff is rejected.
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -56,6 +64,29 @@ paths:
                 alreadyExists:
                   value:
                     message: User already exists
+                badRole:
+                  value:
+                    message: Role must be Admin or Staff
+        '401':
+          description: No token, or the token is invalid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                noToken:
+                  value:
+                    message: Not authorized, no token
+        '403':
+          description: Logged in, but not an Admin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                notAdmin:
+                  value:
+                    message: Admin access required
         '500':
           description: Server error
           content:
@@ -91,13 +122,10 @@ paths:
                     message: Login successful
                     token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
                     user:
-                      _id: 66e2f2d0f4a5b6c0a16b2a1b
+                      id: 66e2f2d0f4a5b6c0a16b2a1b
                       name: Alice Smith
                       email: alice@example.com
                       role: Staff
-                      createdAt: 2025-09-12T10:00:00.000Z
-                      updatedAt: 2025-09-12T10:00:00.000Z
-                      __v: 0
         '400':
           description: Invalid credentials
           content:
@@ -462,6 +490,45 @@ paths:
               schema:
                 $ref: '#/components/schemas/ServerErrorResponse'
 
+  /api/factory/admin/ping:
+    get:
+      tags: [Factory]
+      summary: Check factory access (Phase 0 placeholder)
+      description: >
+        Only exists when FACTORY_ENABLED=true (and FACTORY_JWT_SECRET is valid);
+        otherwise the whole /api/factory prefix is 404. Needs the normal owner/staff
+        Bearer token AND a factory role (Admin = owner, or User.factoryRole of
+        owner/manager). Errors use the factory contract { message, code, details? }.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Caller has factory access
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  factoryRole:
+                    type: string
+                    enum: [owner, manager]
+        '401':
+          description: No or invalid token (from the existing auth, so it uses its own message shape)
+        '403':
+          description: Logged in but no factory role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FactoryError'
+              examples:
+                forbidden:
+                  value:
+                    message: No factory access for this user
+                    code: FACTORY_FORBIDDEN
+
 components:
   securitySchemes:
     bearerAuth:
@@ -702,10 +769,15 @@ components:
 
     UserPublic:
       type: object
+      description: Only these fields are ever returned for a user. Never the password hash.
       properties:
-        _id:
+        id:
           type: string
           example: 66e2f2d0f4a5b6c0a16b2a1b
+        factoryRole:
+          type: string
+          enum: [owner, manager]
+          description: Present only for users granted factory access (Admin counts as owner without it).
         name:
           type: string
           example: Alice Smith
@@ -717,15 +789,6 @@ components:
           type: string
           enum: [Admin, Staff]
           example: Staff
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-        __v:
-          type: integer
-          example: 0
 
     LoginSuccessResponse:
       type: object
@@ -738,6 +801,19 @@ components:
           description: JWT token (expires in 1 day)
         user:
           $ref: '#/components/schemas/UserPublic'
+
+    FactoryError:
+      type: object
+      description: Error contract for every /api/factory route. The UI translates `code`; `message` is English for logs.
+      required: [message, code]
+      properties:
+        message:
+          type: string
+        code:
+          type: string
+          example: LOT_ALREADY_HELD
+        details:
+          type: object
 
     ErrorResponse:
       type: object

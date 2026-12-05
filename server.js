@@ -102,6 +102,19 @@ app.use("/api/tally", tallyRoutes);
 app.use("/api/counter", counterRoutes);
 app.use("/api/reconciliation", reconciliationRoutes);
 
+// Factory system (docs/factory-erp-implementation-plan.md). Dark by default: not
+// mounted at all unless FACTORY_ENABLED=true, and fails closed - rather than
+// mounting with a weak or shared token secret - if its own secret is not set up.
+const { isFactoryEnabled, factoryConfigProblem } = require("./config/factory");
+if (isFactoryEnabled()) {
+  const problem = factoryConfigProblem();
+  if (problem) {
+    console.error(`❌ FACTORY_ENABLED=true but ${problem} — /api/factory is NOT mounted.`);
+  } else {
+    app.use("/api/factory", require("./routes/factoryRoutes"));
+  }
+}
+
 // The page itself is served from here rather than the dashboard, so it is the
 // same origin as the API it calls. That is what lets the device cookie work at
 // all - cross-site it would need CORS credentials and a Secure/None cookie that

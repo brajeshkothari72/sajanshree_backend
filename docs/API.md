@@ -4,6 +4,8 @@ Base URL: `http://localhost:5000`
 
 - Orders routes are protected with Bearer JWT.
 - Products routes are public.
+- `POST /api/users/register` requires a logged-in **Admin** (Bearer JWT). It used to be open to anyone, with a caller-chosen `role`. `role` is optional (default `Staff`); anything other than `Admin`/`Staff` is a 400. Anonymous callers get 401, non-Admins 403.
+- `POST /api/users/login` returns `user: { id, name, email, role, factoryRole? }` only. It no longer returns the password hash or other document fields (`_id` is now `id`).
 
 ## Authorization
 For protected endpoints add this header:
@@ -194,6 +196,20 @@ curl -X PATCH http://localhost:5000/api/products/T-Shirt/options \
   -H "Content-Type: application/json" \
   -d '{ "detailKey": "color", "option": "Black" }'
 ```
+
+---
+
+## Factory
+Route prefix: `/api/factory`. Design: `docs/factory-erp-implementation-plan.md`.
+
+- **Off by default.** The prefix is mounted only when `FACTORY_ENABLED=true` *and* `FACTORY_JWT_SECRET` is set (32+ characters, different from `JWT_SECRET`). Otherwise every `/api/factory/*` request is a plain 404 and nothing is exposed.
+- Errors under this prefix use `{ message, code, details? }`. The UI translates `code`; `message` is English, for logs.
+- Owner/manager routes (`/api/factory/admin/*`) need the normal Bearer JWT **and** a factory role: `Admin` counts as owner; otherwise `User.factoryRole` (`owner` | `manager`). A plain `Staff` user has no factory access (403 `FACTORY_FORBIDDEN`).
+
+- GET `/api/factory/admin/ping`
+  - Purpose: Phase 0 placeholder to exercise the gate; real endpoints arrive with Phase 1.
+  - Response `200`: `{ "ok": true, "factoryRole": "owner" }`
+  - `401` no/invalid token; `403` `{ "code": "FACTORY_FORBIDDEN" }`.
 
 ---
 
